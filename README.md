@@ -58,7 +58,7 @@ bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
 # bash scripts/m7_batch256.sh start    # 须另获GPU启动授权：三方法训练、评估、汇总。
 ```
 
-新work预设为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`，当前未创建。新汇总另写batch64/batch256宏平均与逐任务差值、Adaptive相对方法差距；不覆盖首轮comparison。来源固定身份、分阶段CLI、输出与恢复限制见 [batch256实施说明](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。**实现尚未运行验证**，也未commit/push；付费GPU、完整训练和评估仍须明确启动授权，不自动执行。
+新work预设为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`，当前未创建。新汇总另写batch64/batch256宏平均与逐任务差值、Adaptive相对方法差距；不覆盖首轮comparison。来源固定身份、分阶段CLI、输出与恢复限制见 [batch256实施说明](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。**实验执行实现尚未运行验证**；本地源码已提交并完成离线打包，未push，付费GPU、完整训练和评估仍须明确启动授权，不自动执行。
 
 ## 本地交付优先，服务器只跑正式流程
 
@@ -66,7 +66,7 @@ bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
 
 新增 [本地离线打包工具](scripts/build_m7_batch256_bundle.py) 和 [服务器一次性入口](scripts/deploy_m7_batch256.sh)。设计流程为：本地干净固定提交制作小型Git bundle → 授权后传入服务器 → `run --execute` 一次完成新目录部署、CPU输入/校准复用、三方法正式训练/评估及汇总。不访问GitHub、不重装环境、不重新下载/分词/抽样、不新跑N250，也不追加单测、N1、pilot或诊断。
 
-**本地交付正在收尾**：2026-11-22续轮中Bash/Git已恢复执行，Markdown行尾空格清理后 `git diff --check` 成功；此前 `expor: command not found` 仅保留为历史阻塞。当前尚待固定新提交与实际打包，不能把工具静态编写当作包已生成或实验已验证。包内容、未来一条启动命令和日志位置见 [本地优先交付说明](M7_PROTOCOL.md#67-本地先交付服务器只执行必要流程2026-11-22)。本地交付不需要开GPU服务器；当前未传输、未连接服务器、未启动GPU，测试NOT RUN，正式输入身份/有限值/冻结权重等必要保护保留。
+**本地离线交付已完成**：Bash/Git已恢复，源码固定为 `f3fc5d2297ecb17335d158a09078a42f10205158`；实际生成 [.cache/m7-batch256-release-20261122-01/](.cache/m7-batch256-release-20261122-01/) 下714,858 bytes的完整Git bundle，四项SHA256和 `git bundle verify` 均通过。首次格式检查与打包失败及后续修复保存在 [交付记录](reports/m7_batch256_local_delivery_20261122.md)，不改写为首次成功。包内容、未来启动命令与日志位置见 [本地优先交付说明](M7_PROTOCOL.md#67-本地先交付服务器只执行必要流程2026-11-22)。本地交付已可用于后续授权传输，不要求服务器为本地问题开机；当前未传输、未连接服务器、未启动GPU，实验测试NOT RUN，正式输入身份/有限值/冻结权重等必要保护保留。
 
 ## 首轮入口与历史命令
 

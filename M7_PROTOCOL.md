@@ -198,7 +198,7 @@ comparison/      summary.json、comparison.csv
 
 **以下是已写入、尚未运行验证的执行支持，不是新实验完成记录。** 首轮冻结JSON、运行profile和产物不修改；没有连接服务器或创建远端目录。
 
-1. **独立配置与profile**：[协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json) 使用 `m7-commonsense-r16-single-gpu-batch256-v1`，累积32；[运行profile](configs/m7_batch256_autodl.json) 设置checkpoint_every39，新work为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`。该路径目前仅是配置字符串；新部署repo和固定提交SHA尚未产生。
+1. **独立配置与profile**：[协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json) 使用 `m7-commonsense-r16-single-gpu-batch256-v1`，累积32；[运行profile](configs/m7_batch256_autodl.json) 设置checkpoint_every39，新work为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`。该远端路径尚未创建；本地已固定源码 `f3fc5d2297ecb17335d158a09078a42f10205158` 并完成离线包，见第6.7节。
 2. **精确协议与动态计划**：[m7_protocol.py](src/adaptive_lora/m7_protocol.py) 将两个profile分别绑定累积8/32，其余固定值继续检查，不接受任意batch。`training_plan` 统一推导完整组数、使用/丢弃样本和最终游标；[执行层](src/adaptive_lora/m7_experiment.py) 的prepare、train、evaluate、summarize共享计划，不再用468作为所有实验的终点。训练引擎的loss、AMP、组内平均、none/drop和checkpoint数学不修改。
 3. **只读来源与原字节输入**：[m7_reuse.py](src/adaptive_lora/m7_reuse.py) 要求首轮prepared、真实校准、三方法训练identity/result、metrics和comparison完整一致。新prepared逐字节复制四个输入/参考文件，不重新分词或抽样；新manifest绑定新身份并保存 `source_reuse`。后续阶段再次核对来源快照，训练时核对实际监督张量与顺序hash。
 4. **真实校准复用**：`reuse-calibration` 只复制原概率轨迹、校准结果和旧selection原字节（另存 `source-selection.json`），建立绑定新prepared的selection。旧文件哈希保留，不拿新身份伪装旧文件；完成标记为 `FORMAL_CALIBRATION_REUSED`，本次前向数0，来源前向数14,500。Random8和Adaptive8采用首轮训练identity中的实际层集合，并与旧seed/真实Top8核对，不为新实验重新抽层。新profile拒绝 `calibrate`，不能无意重跑GPU校准。
@@ -267,30 +267,40 @@ micro-batch仍为8，前向/反向总样本量不变，optimizer步数减少不�
 
 - [x] 更新首轮完成状态并登记batch256方案。
 - [x] 本地实现独立配置/profile、117步执行、39步checkpoint、来源复用及差值汇总支持。
+- [x] 本地源码固定提交并完成离线交付及文件完整性检查，见第6.7节；这不是实验测试。
 - [ ] 在明确授权后部署新固定SHA至新目录，保留旧资源与结果。
 - [ ] 在授权服务器实际执行CPU prepare/reuse-calibration，记录来源一致性或阻塞。
 - [ ] 用户明确启动并承担成本后，执行三方法新训练与全量评估。
 - [ ] 保存新汇总及batch64/batch256对照，按实际结果报告，不预设改善。
 
-**当前停止在本地实现。测试NOT RUN（用户要求），未commit/push、未部署、未连接服务器、未使用GPU、无新分数。** 本次不把测试、N1、pilot或额外数值诊断重新设为启动前提，也不把实现完成当作付费计算授权。后续部署、准备、启动与M8报告按相应用户指令推进，不自动执行。
+**当前停止在本地离线交付完成。实验测试NOT RUN（用户要求），已本地commit并生成完整包，未push、未部署、未连接服务器、未使用GPU、无新分数。** 本次不把测试、N1、pilot或额外数值诊断重新设为启动前提，也不把交付完成当作付费计算授权。后续部署、准备、启动与M8报告按相应用户指令推进，不自动执行。
 
 ### 6.7 本地先交付，服务器只执行必要流程（2026-11-22）
 
-用户要求先完成本地工作，再自行启动服务器，以缩短付费开机时间。**本地源码交付正在收尾**：2026-11-22续轮中Bash/Git已恢复执行；首次格式检查发现3处Markdown行尾空格，清理后 `git diff --check` 成功。此前 `expor: command not found` 是历史阻塞，不再作为当前结论。固定提交与离线打包须按实际命令结果另行记录，不为本地交付启动GPU服务器。
+用户要求先完成本地工作，再自行启动服务器，以缩短付费开机时间。**本地源码与离线交付已于2026-11-22完成**：Bash/Git恢复执行后，清理首次格式检查发现的3处Markdown行尾空格；首次打包又因Git无路径根tree的路径索引失败，在打包器补充边界处理并提交后成功。此前 `expor: command not found` 不再复现，但旧包装层错误根因未确认，也未修改shell配置。详见[本地交付记录](reports/m7_batch256_local_delivery_20261122.md)，不将历史失败改写为首次成功，不为本地交付启动GPU服务器。
 
-已增加两项交付支持，均未执行验证：
+已增加两项交付支持；本地打包已实际执行，服务器入口尚未运行：
 
 - [build_m7_batch256_bundle.py](scripts/build_m7_batch256_bundle.py)：只用本地标准库与Git，从干净HEAD制作完整离线bundle，输出完整commit、必要源码文件hash、交付文件hash和SHA256SUMS；不commit/push、不联网、不安装、不运行测试或模型。拒绝dirty来源、旧配置pin变化、明显私有资源历史路径和超过64MiB的包。路径筛查不是完整秘密扫描，调用者仍须审查可信源码及历史，不能把私有数据或凭据打包。
 - [deploy_m7_batch256.sh](scripts/deploy_m7_batch256.sh)：随离线包复制的服务器入口，默认只说明。只核对交付文件完整性、在新目录导入本地Git对象并检出固定SHA，沿用原解释器/数据/权重；不访问GitHub、不pull、不pip install、不补环境验收。`prepare`只CPU准备；`run --execute`串联新部署、输入/校准复用及全部正式训练/评估/汇总；已有prepare后可用 `start --execute`，不重复部署或准备。
 
-本地命令示意（本次NOT RUN；先完成已授权的本地提交，取得干净工作树）：
+实际本地命令（在固定源码的干净工作树执行，现有输出不应再次覆盖）：
 
 ```bash
-.venv/Scripts/python.exe -I scripts/build_m7_batch256_bundle.py \
+.venv/Scripts/python.exe -I -X utf8 scripts/build_m7_batch256_bundle.py \
   --output .cache/m7-batch256-release-20261122-01
 ```
 
-完成的交付目录应包含 `source.bundle`、`source_commit.txt`、`deploy_m7_batch256.sh`、`release.json`、`SHA256SUMS`。只有打包命令实际返回 `LOCAL_OFFLINE_BUNDLE_COMPLETE`，并记录完整SHA、包大小及checksum文件hash，才算本地离线交付完成；该状态不是测试通过或GPU授权。打包失败保留部分目录，不把部分包上传或部署。
+**实际交付目录** [.cache/m7-batch256-release-20261122-01/](.cache/m7-batch256-release-20261122-01/) 包含 `source.bundle`、`source_commit.txt`、`deploy_m7_batch256.sh`、`release.json`、`SHA256SUMS`。打包返回 `LOCAL_OFFLINE_BUNDLE_COMPLETE`；四项SHA256均OK，`git bundle verify` 确认完整历史、无外部前置提交。身份如下：
+
+| 项目 | 实际值 |
+|---|---|
+| 包内源码完整SHA | `f3fc5d2297ecb17335d158a09078a42f10205158` |
+| bundle大小 | 714,858 bytes |
+| bundle SHA256 | `60d7445101c9a3df90d2e8868770a2ef2b6b34e2e381b238eff874b90f8ac075` |
+| SHA256SUMS文件SHA256 | `0c279daad3ff78bc51d54295518042a8ce6b914c44a224255764799d378e44e4` |
+
+后续文档记录提交不改变包内源码SHA，远端应使用 `source_commit.txt`，不能换用浮动HEAD。交付状态不是实验测试通过或GPU授权；失败仍须保留并如实记录，不把部分包上传或部署。
 
 服务器未来只需安全传入这个小型交付目录，再执行一次明确授权的正式入口。以下路径是假设的新上传目录，当前没有创建或传输；启动示意不构成本次授权：
 
@@ -307,4 +317,4 @@ micro-batch仍为8，前向/反向总样本量不变，optimizer步数减少不�
 
 必须等服务器可用后才能核对旧产物是否仍存在、环境是否与来源记录一致；这是正式输入读取的必要保护，不是新增测试。总体耗时以实际训练/全量评估为主，不能根据更新步数少四倍就承诺总开机时间缩至四分之一。最终是否关闭服务器仍由用户决定，不自动关机。
 
-本地交付剩余项：固定已授权的新提交 → 实际制作离线包并记录身份。Bash/Git已可执行；**尚未生成交付包，没有传输、部署或新实验结果**。打包操作不属于实验测试，不取消测试NOT RUN或远端授权边界。
+本地交付已完成，无需再为本地源码或打包启动GPU服务器。**当前已有离线包，但没有传输、部署或新实验结果**。下一步须等待服务器可用及相应传输/部署/GPU授权；打包与文件完整性操作不属于实验测试，不取消测试NOT RUN或远端授权边界。
