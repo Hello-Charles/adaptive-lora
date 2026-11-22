@@ -4,7 +4,7 @@
 
 用户决定：**不再追加测试，直接准备环境、数据和正式实验代码。** M7不要求单测补齐、N1、pilot、独立结果复算或GPU恢复对照。已有报告留存，未运行的项目不记为通过；NaN/Inf、冻结权重、输入身份和hook异常清理等必要计算保护继续保留。
 
-首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照已完成本地源码及离线交付；用户迁移后，新机的模型/输入字节、环境与首轮完成记录已完成只读核对。**源码上传两次被工具自动权限层拦截（第二次已有用户明确批准），仍未部署、未执行CPU prepare/reuse、未启动、无新结果；实验测试NOT RUN。** 详见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
+首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照已完成本地源码及离线交付；用户迁移后，新机的模型/输入字节、环境与首轮完成记录已完成只读核对。**源码上传三次被工具自动权限层拦截（第二次已有用户明确批准），仍未部署、未执行CPU prepare/reuse、未启动、无新结果；实验测试NOT RUN。** 详见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
 
 ## 已完成阶段
 
@@ -81,7 +81,7 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 - [x] 按2026-11-22用户要求增加本地离线打包工具及服务器一次性部署/正式运行入口；只写源码，不连接服务器、不运行测试，不改训练/评估算法。
 - [x] 完成本地固定提交并实际生成离线包：源码 `f3fc5d2297ecb17335d158a09078a42f10205158`，bundle 714,858 bytes；四项SHA256及Git bundle完整性检查通过。首次打包失败与修复见[本地交付记录](reports/m7_batch256_local_delivery_20261122.md)，实验测试仍NOT RUN。
 - [x] 用户自行拷贝后，完成新机模型完整SHA256、四项prepared输入哈希、配置/audit pins、来源校准与三方法完成记录及环境版本的只读核对；新GPU型号差异保留，不称整盘/算法验证。
-- [ ] 传入本地离线包，以完整SHA部署新目录并复用既有环境。用户已明确批准传输及CPU准备，但工具自动权限层仍拒绝完整Git历史上传；两次命令均未执行。公开push仍单独审批，不作为离线启动前提。
+- [ ] 传入本地离线包，以完整SHA部署新目录并复用既有环境。用户已明确批准传输及CPU准备，但工具自动权限层仍拒绝完整Git历史上传；三次命令均未执行。公开push仍单独审批，不作为离线启动前提。
 - [ ] 实际CPU prepare/reuse-calibration并记录完整来源绑定；只读核对不替代该阶段，尚未创建新prepared或复用selection。
 - [ ] 用户另行明确启动GPU后，三方法各117步与7,500条评估；当前无新checkpoint、分数或性能数据。
 - [ ] 保存batch64/256比较及局限；单seed固定epochs对照考察batch/更新频率的联合影响，不预设因果。
