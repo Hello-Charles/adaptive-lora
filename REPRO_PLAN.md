@@ -4,7 +4,7 @@
 
 用户决定：**不再追加测试，直接准备环境、数据和正式实验代码。** M7不要求单测补齐、N1、pilot、独立结果复算或GPU恢复对照。已有报告留存，未运行的项目不记为通过；NaN/Inf、冻结权重、输入身份和hook异常清理等必要计算保护继续保留。
 
-首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照现已完成用户手动上传、固定源码 `f3fc5d2297ecb17335d158a09078a42f10205158` 部署及正式CPU prepare/reuse-calibration。**DATA_PREPARED_NO_MODEL_EXECUTED / FORMAL_CALIBRATION_REUSED，本次校准前向0；GPU未启动、无新训练结果，实验测试NOT RUN。** 见[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。此前三次自动上传权限拒绝仍保留在[历史阻塞记录](reports/m7_migrated_resources_ready_20261122.md)，不改写为成功。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
+首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照现已完成用户手动上传、固定源码 `f3fc5d2297ecb17335d158a09078a42f10205158` 部署及正式CPU prepare/reuse-calibration。**DATA_PREPARED_NO_MODEL_EXECUTED / FORMAL_CALIBRATION_REUSED（本次校准前向0），三方法各117步训练与各7,500条评估已完成，退出码0，comparison四份产物已生成；实验测试NOT RUN。** 见[运行结果记录](reports/m7_batch256_formal_run_20261122.md)与[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。此前三次自动上传权限拒绝仍保留在[历史阻塞记录](reports/m7_migrated_resources_ready_20261122.md)，不改写为成功。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
 
 ## 已完成阶段
 
@@ -68,7 +68,7 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 
 历史过程/失败：[训练前集成](reports/m7_pretraining_20261116.md)、[TLS部署失败](reports/m7_pretraining_deploy_failure_20261116.md)、[离线部署与CUDA首基线失败](reports/m7_cuda_calibration_failure_20261116.md)。历史中“下一步需补测/诊断/pilot”等提议已被当前用户指令替代，不再构成启动前提；历史事实本身不删除或改写为成功。
 
-### batch256独立对照（2026-11-22已部署及CPU准备，GPU未启动）
+### batch256独立对照（2026-11-22完成，结果见运行记录）
 
 验收任务：仅将单卡累积8改为32及必要关联身份/步数，保留首轮数据、真实N250/Top8、Random8层集合、3epochs、学习率、none/drop和评分语义。
 
@@ -83,10 +83,18 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 - [x] 用户自行拷贝后，完成新机模型完整SHA256、四项prepared输入哈希、配置/audit pins、来源校准与三方法完成记录及环境版本的只读核对；新GPU型号差异保留，不称整盘/算法验证。
 - [x] 用户手动上传完整离线交付包，助手核对文件身份并在新目录精确部署完整SHA，repo clean。此前三次工具拒绝仍保留，不算自动传输成功；未公开push。
 - [x] 正式CPU prepare/reuse-calibration成功，绑定首轮19项来源，保存新prepared及复用selection、prepared.ok；训练10000、校准250、评估7500，本次前向0。
-- [ ] 用户另行明确启动GPU后，三方法各117步与7,500条评估；当前无新checkpoint、分数或性能数据。
-- [ ] 保存batch64/256比较及局限；单seed固定epochs对照考察batch/更新频率的联合影响，不预设因果。
+- [x] 用户明确启动后，三方法各117步训练与各7,500条评估均完成，退出码0；Full28 69.1125%、Random8 65.55%、Adaptive8 65.75%。
+- [x] 保存batch64/256比较及局限：三方法均下降3.9–4.6 pp，降幅集中在hellaswag/winogrande；单seed、固定epochs下batch与更新次数联合变化，且两次硬件不同，不作因果判断。
 
-**NOT RUN**：实验测试、训练与评估未运行；正式CPU prepare/reuse CLI已实际成功，不再称所有CLI均未执行。2026-11-22续轮本地Bash/Git已恢复，首次 `git diff --check` 因3处Markdown行尾空格失败，清理后成功；这仅是源码格式检查，不记作算法或实验测试PASS。此前 `expor: command not found` 保留为历史阻塞。原文Section4.5有效64与AppendixC.2四卡256的口径仍待核验，117是本项目drop规则推导，不是作者实际步数记录。完整实施与命令见[M7协议第6节](M7_PROTOCOL.md#6-batch256对照已部署及cpu准备gpu未启动)。
+**batch256结果（8任务等权宏平均）**：
+
+| 方法 | 宏平均 | 可训元素 | optimizer步数 | 训练session秒数 | batch64 | 差值 |
+|---|---:|---:|---:|---:|---:|---:|
+| Full28 | **69.1125%** | 2,981,888 | 117 | 783.87 | 73.03% | −3.9125 pp |
+| Random8 | 65.55% | 851,968 | 117 | 697.92 | 70.14% | −4.5875 pp |
+| Adaptive8 | 65.75% | 851,968 | 117 | 697.99 | 69.95% | −4.20 pp |
+
+**NOT RUN**：单测、N1、pilot、独立结果复算、额外数值诊断与GPU恢复对照未运行；正式CPU prepare/reuse及正式训练/评估CLI已实际成功。2026-11-22续轮本地Bash/Git已恢复，首次 `git diff --check` 因3处Markdown行尾空格失败，清理后成功；这仅是源码格式检查，不记作算法或实验测试PASS。此前 `expor: command not found` 保留为历史阻塞。原文Section4.5有效64与AppendixC.2四卡256的口径仍待核验，117是本项目drop规则推导，不是作者实际步数记录。完整实施与命令见[M7协议第6节](M7_PROTOCOL.md#6-batch256对照已完成训练与评估)。
 
 ## M8 — 正式复现报告
 
@@ -99,4 +107,4 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 - 不运行测试：明确记NOT RUN（用户要求），不制造PASS。
 - 复用本地已下载资源；不自动下载、安装、公开push或泄露原始数据。
 - 输出只建新目录，断点续跑显式选择源与新目标，不覆盖历史失败。
-- 环境/数据/代码准备与正式GPU启动分开，本轮停在可启动状态。
+- 环境/数据/代码准备与正式GPU启动分开；batch256的部署、CPU准备、正式训练/评估与汇总均已按此顺序各自独立完成。
