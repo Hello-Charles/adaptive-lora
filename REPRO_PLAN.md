@@ -1,10 +1,10 @@
 # Adaptive-LoRA 复现计划
 
-## 当前工作方式（2026-11-16）
+## 当前工作方式（2026-11-22）
 
 用户决定：**不再追加测试，直接准备环境、数据和正式实验代码。** M7不要求单测补齐、N1、pilot、独立结果复算或GPU恢复对照。已有报告留存，未运行的项目不记为通过；NaN/Inf、冻结权重、输入身份和hook异常清理等必要计算保护继续保留。
 
-当前只准备，不自动启动正式GPU校准、训练或大规模评估。实际操作以[M7运行协议](M7_PROTOCOL.md)和[独立运行配置](configs/m7_formal_autodl.json)为准。
+首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照已完成本地配置与执行支持，**测试NOT RUN、未部署、未启动、无新结果**；不自动连接服务器或使用GPU。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
 
 ## 已完成阶段
 
@@ -30,12 +30,12 @@
 - [x] 固定1.5B权重与tokenizer已下载，权重字节/LFS哈希与28层结构已有记录。
 - [x] 九个数据JSON已下载；训练总体170,420行、固定抽10,000，其内校准250，评估7,500。
 - [x] 固定抽样及真实1.5B分词/监督区间/直接输入身份隔离已有记录。
-- [x] none/drop已确认：每epoch用9,984条、丢同一批16条；3epochs合计468步/方法。
+- [x] none/drop已确认：首轮batch64每epoch用9,984条、丢同一批16条；3epochs合计468步/方法。
 - [x] 完整组checkpoint、AdamW/GradScaler/RNG与会话游标已有实现。
 
 资源证据：[Linux环境](reports/m7_environment_cpu_20261115.md)、[模型结构](reports/m7_structure_1_5b_20261116.md)、[真实分词](reports/m7_tokenization_1_5b_20261116.md)、[真实装配](reports/m7_real_batch_assembly_20261116.md)。这些不需要重新测试作为前提。
 
-### 当前准备任务
+### 首轮准备任务（已完成）
 
 - [x] 精简M7协议和项目协作规则，取消复杂测试前置；冻结论文配置JSON不改。
 - [x] 增加正式入口：prepare / calibrate / train / evaluate / summarize，无N1或pilot阶段。
@@ -67,6 +67,25 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 **数值实现说明**：旧FP16/eager首条baseline出现非有限logits，真实首个异常算子未定位。正式运行配置显式选择SDPA、保留FP16基础权重与FP16 AMP；这是复现实现选择，未运行新测试，不声称已实测修复。失败仍直接退出，不清洗NaN、不降batch、不换精度。
 
 历史过程/失败：[训练前集成](reports/m7_pretraining_20261116.md)、[TLS部署失败](reports/m7_pretraining_deploy_failure_20261116.md)、[离线部署与CUDA首基线失败](reports/m7_cuda_calibration_failure_20261116.md)。历史中“下一步需补测/诊断/pilot”等提议已被当前用户指令替代，不再构成启动前提；历史事实本身不删除或改写为成功。
+
+### batch256独立对照（2026-11-22本地实现，未部署、未启动）
+
+验收任务：仅将单卡累积8改为32及必要关联身份/步数，保留首轮数据、真实N250/Top8、Random8层集合、3epochs、学习率、none/drop和评分语义。
+
+- [x] 新增独立[协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json)与[运行profile](configs/m7_batch256_autodl.json)，不改首轮配置字节。
+- [x] 两个profile分别约束累积8/32，统一推导训练计划；新对照每epoch39步、总117步、39步checkpoint，使用/丢弃样本仍9,984/16。
+- [x] 新增只读来源绑定及CPU prepare/reuse-calibration；原字节复制四个输入/参考，复用真实校准与首轮实际层集合，新校准前向0。
+- [x] 训练/恢复/评估使用新身份，不从旧468步续训；保护旧实验、原始数据和模型快照路径。
+- [x] 新增[batch256启动器](scripts/m7_batch256.sh)，默认只说明；正式start串联fresh三方法训练、评估与新旧差值汇总，不重新校准。
+- [x] 同步README、M7协议与阅读说明；不新增或运行测试，不把N1/pilot/独立诊断作为前提。
+- [x] 按2026-11-22用户要求增加本地离线打包工具及服务器一次性部署/正式运行入口；只写源码，不连接服务器、不运行测试，不改训练/评估算法。
+- [ ] 完成本地固定提交并实际生成离线包，记录完整SHA和包身份。2026-11-22续轮Bash/Git已恢复执行、格式问题已清理；尚未实际打包，不为此启动GPU服务器。
+- [ ] 获授权后传入本地离线包，以完整SHA部署新目录并复用既有环境；不需要服务器访问GitHub。公开push仍单独审批，不作为离线启动前提；当前未commit/push或远端操作。
+- [ ] 实际CPU准备并记录来源核对结果；当前仅依据旧记录固定pins，未核查服务器现存文件。
+- [ ] 用户另行明确启动GPU后，三方法各117步与7,500条评估；当前无新checkpoint、分数或性能数据。
+- [ ] 保存batch64/256比较及局限；单seed固定epochs对照考察batch/更新频率的联合影响，不预设因果。
+
+**NOT RUN**：配置/CLI/训练代码均未执行验证，未运行实验测试。2026-11-22续轮本地Bash/Git已恢复，首次 `git diff --check` 因3处Markdown行尾空格失败，清理后成功；这仅是源码格式检查，不记作算法或实验测试PASS。此前 `expor: command not found` 保留为历史阻塞。原文Section4.5有效64与AppendixC.2四卡256的口径仍待核验，117是本项目drop规则推导，不是作者实际步数记录。完整实施与命令见[M7协议第6节](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。
 
 ## M8 — 正式复现报告
 

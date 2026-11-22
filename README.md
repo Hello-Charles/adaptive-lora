@@ -2,26 +2,88 @@
 
 按阶段复现论文 *Mechanistic Insights into LoRA: Layer Sparsity for Adaptive Fine-Tuning via Path Patching*。算法事实与工程决策分别标注在 [PAPER_SPEC.md](PAPER_SPEC.md)，阶段门禁见 [REPRO_PLAN.md](REPRO_PLAN.md)，协作规范见 [CLAUDE.md](CLAUDE.md)。论文原文可从 [arXiv:2610.34756](https://arxiv.org/abs/2610.34756) 查阅；本地 `papers/adaptive_lora.pdf` 不上传至公开仓库。
 
-## 当前范围：M0–M6 已验收，M7 准备中
+## 当前范围：M0–M6 已验收，M7 首轮正式实验已完成
 
-M0 的工程骨架与环境、M1 的真实模型结构、M2 的固定校准输入和 M3 的独立子模块 zero-ablation 均已验收。M4 在30条输入上完成固定token校准、24层重要性和Top-7，最终零基排名为 **`[0, 1, 2, 5, 3, 8, 10]`**；M5完成选择性Q/K/V LoRA的真实三步CPU训练与fresh-base checkpoint恢复。M6已完成 **Full / Random7 / Adaptive7统一训练与评估接口**：每方法从相同基础权重新加载，统一数据/配置各训练3个短合成batch，共9步；实际可训练参数为 **1,474,560 / 430,080 / 430,080**，非同参数预算。最终 **162个测试通过**，三方法合成smoke exact-match均0/3，不能当作正式任务准确率。M7当前按用户指令准备正式代码与数据，不再追加测试；已有一次CUDA基线失败，尚未开始正式训练/效果实验。证据见 [阶段门禁](REPRO_PLAN.md)、[M1](reports/m1_validation.md)、[M2](reports/m2_validation.md)、[M3](reports/m3_validation.md)、[M4](reports/m4_validation.md)、[M5](reports/m5_validation.md) 和 [M6验收报告](reports/m6_validation.md)。
+状态更新：**2026-11-22**。M7 首轮 batch64 实验已于 **2026-11-16** 完成真实N250校准、三方法各3 epochs训练、各7,500条评估和JSON/CSV汇总。**batch256对照的本地配置与执行支持已实现**，但按用户要求未运行测试，**未部署、未启动、无新结果**；本次实现不授权连接服务器或启动GPU作业，M8完整复现报告仍未完成。
 
-## M7：直接准备正式实验，不再追加测试
+M0–M6是此前的0.5B/24层CPU工程smoke：M4完成N30/Top7，M5完成三步训练及adapter恢复，M6完成Full/Random7/Adaptive7统一接口。M6当时162项测试通过、三方法合成smoke exact-match均0/3，这些历史记录不是1.5B正式任务准确率，也不是新入口的测试结论。详见 [进度记录](REPRO_PLAN.md)、[M4](reports/m4_validation.md)、[M5](reports/m5_validation.md) 和 [M6](reports/m6_validation.md)。
 
-用户已确认第一轮采用Qwen2.5-1.5B、N250、Top8、rank16/alpha32，比较Full/Random8/Adaptive8的8项commonsense任务。固定模型/数据来源、Alpaca纯文本前缀、答案loss mask、抽样、解析和单卡batch差异见 [M7协议](M7_PROTOCOL.md) 与 [配置JSON](configs/qwen2_5_1_5b_commonsense_r16.json)。这些复现决定不是论文未披露细节的还原声明。
+## M7 首轮正式结果：batch64（2026-11-16 完成）
 
-2026-11-16用户决定：**不再补单测、N1、pilot或额外诊断，不以这些作为正式实验前提**。重用已有AutoDL隔离环境、1.5B快照与固定数据，使用[正式入口](scripts/run_m7_experiment.py)、[运行配置](configs/m7_formal_autodl.json)和[启动器](scripts/m7_formal.sh)：
+首轮使用Qwen2.5-1.5B/28层、N250/Top8、Q/K/V LoRA rank16/alpha32，单RTX4090、SDPA、基础FP16/FP32 adapter/FP16 AMP。模型、数据和协议见 [冻结配置](configs/qwen2_5_1_5b_commonsense_r16.json) 与 [首轮运行配置](configs/m7_formal_autodl.json)；实际计算源码为 `15d977797e9b2b0024453df67141ffd23d694fbb`。
+
+- 环境、固定1.5B权重、九个数据JSON和正式输入装配均已完成。
+- 固定训练抽样10,000条，其内250条校准；`none/drop`每epoch实际更新使用9,984条、丢同一批16条。
+- micro-batch8 × accumulation8 × 单卡 = 有效batch64；每方法156步/epoch，3 epochs共468次optimizer更新。
+- 三方法均完成八任务共7,500条greedy评估，指标为八任务等权宏平均。
+
+| 方法 | 宏平均accuracy | 可训练参数 | optimizer更新数 |
+|---|---:|---:|---:|
+| Full28 | **73.03%** | 2,981,888 | 468 |
+| Random8 | 70.14% | 851,968 | 468 |
+| Adaptive8 | 69.95% | 851,968 | 468 |
+
+Full/K8不是同参数预算：Full的LoRA参数量为K8的3.5倍。本次没有重现Adaptive优于Full的排序，差异原因尚未确认，不能因流程完成或数值有限就认定实现与作者逐项一致。逐任务结果见 [正式结果记录](REPRO_PLAN.md#正式实验结果2026-11-16-完成)，产物位置与完成状态见 [M7协议](M7_PROTOCOL.md#5-首轮完成记录与当前操作边界)。
+
+首轮结果保存在服务器 formal-ready-01 的 work 目录；GitHub代码与文字记录不是checkpoint或私有结果的完整备份。服务器此前已由用户关闭，本次没有连接或核查其最新存储状态。
+
+旧FP16/eager首条baseline非有限值失败仍保留；后来的SDPA正式运行已完成，但未定位旧失败的首个异常算子，也未做backend因果对照。2026-11-16用户“不再追加测试”的要求继续生效：不补单测、N1、pilot或额外诊断，不把这些作为对照实验前提；正式计算仍保留有限值、冻结权重、身份与hook清理保护。
+
+## M7 新增对照：batch256（本地已实现，未部署、未启动）
+
+**[复现决策/方案记录，2026-11-22]** 在单卡上将 `gradient_accumulation` 从8改为32，以比较batch64与batch256的训练结果。目的在于考察batch与更新频率的联合影响，不预设它就是论文差异的原因；保持3 epochs时，这不是把batch大小与更新次数分别隔离的实验。
+
+| 项目 | 首轮batch64（已完成） | 新batch256（计划） |
+|---|---:|---:|
+| micro-batch / GPU数 | 8 / 1 | 8 / 1 |
+| gradient accumulation | 8 | **32** |
+| 全局有效batch | 64 | **256** |
+| epochs / 学习率 | 3 / 1e-4 | 3 / 1e-4，不同时调学习率 |
+| 顺序 / 尾组 | none / drop | none / drop |
+| 每epoch样本使用 / 丢弃 | 9,984 / 同一批16条 | 9,984 / 同一批16条 |
+| optimizer步数：每epoch / 总计 | 156 / 468 | **39 / 117** |
+| `checkpoint_every`（optimizer步） | 156 | **39**，仍每epoch保存 |
+
+固定同一数据/token、prompt、模型revision、训练seed、Random8层集合、Adaptive真实N250/Top8来源、精度和评估协议；Full28/Random8/Adaptive8均从fresh基础模型、adapter和optimizer重新训练，不从旧468步checkpoint续跑。真实校准结果可在来源与身份明确的前提下复用，不重新抽样或伪造选层。
+
+**[待核验]** 论文Section4.5写有效batch64，AppendixC.2写每卡8、累积8及四卡DDP合计256；Table1实际采用哪种口径尚未确认。117步是按本项目10,000条、3 epochs、none/drop推算的目标，不是作者公开的实际步数；单卡累积32也不承诺逐位等价四卡DDP。
+
+新增 [batch256协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json)、[独立运行profile](configs/m7_batch256_autodl.json) 和 [启动器](scripts/m7_batch256.sh)；**首轮冻结JSON、原profile和旧结果不修改**。新执行层按配置计算117步及39/78/117 checkpoint，拒绝跨batch恢复；CPU准备阶段复制首轮输入原字节，并通过 `reuse-calibration` 绑定旧N250/选层来源，不重新分词、抽样或执行GPU校准。缺少来源或身份不一致即停止，不生成替代来源。
+
+以下是部署到授权服务器后使用的命令，**本次均未执行**：
 
 ```bash
-bash scripts/m7_formal.sh prepare  # 仅装配数据，不使用GPU
-bash scripts/m7_formal.sh          # 仅显示命令
-# 明确启动正式实验后才执行：
-bash scripts/m7_formal.sh start    # N250 → Full/Random8/Adaptive8各3epochs → 统一评估/汇总
+bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
+# bash scripts/m7_batch256.sh prepare  # CPU复制输入 + 引用真实校准/实际层集合。
+# bash scripts/m7_batch256.sh start    # 须另获GPU启动授权：三方法训练、评估、汇总。
 ```
 
-当前只准备，不自动启动。正式运行显式使用SDPA，保留FP16基础/FP32 adapter/FP16 AMP；旧eager非有限值失败不改写为成功，也不声称SDPA已测试修复。新代码测试记NOT RUN（用户要求）。当前说明以[M7协议](M7_PROTOCOL.md)为准；旧预检器与有界pilot入口不再使用。
+新work预设为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`，当前未创建。新汇总另写batch64/batch256宏平均与逐任务差值、Adaptive相对方法差距；不覆盖首轮comparison。来源固定身份、分阶段CLI、输出与恢复限制见 [batch256实施说明](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。**实现尚未运行验证**，也未commit/push；付费GPU、完整训练和评估仍须明确启动授权，不自动执行。
+
+## 本地交付优先，服务器只跑正式流程
+
+**2026-11-22用户要求**：先在本地完成工作，再由用户启动服务器；不把代码排错、依赖安装或多余测试留到付费GPU时间。
+
+新增 [本地离线打包工具](scripts/build_m7_batch256_bundle.py) 和 [服务器一次性入口](scripts/deploy_m7_batch256.sh)。设计流程为：本地干净固定提交制作小型Git bundle → 授权后传入服务器 → `run --execute` 一次完成新目录部署、CPU输入/校准复用、三方法正式训练/评估及汇总。不访问GitHub、不重装环境、不重新下载/分词/抽样、不新跑N250，也不追加单测、N1、pilot或诊断。
+
+**本地交付正在收尾**：2026-11-22续轮中Bash/Git已恢复执行，Markdown行尾空格清理后 `git diff --check` 成功；此前 `expor: command not found` 仅保留为历史阻塞。当前尚待固定新提交与实际打包，不能把工具静态编写当作包已生成或实验已验证。包内容、未来一条启动命令和日志位置见 [本地优先交付说明](M7_PROTOCOL.md#67-本地先交付服务器只执行必要流程2026-11-22)。本地交付不需要开GPU服务器；当前未传输、未连接服务器、未启动GPU，测试NOT RUN，正式输入身份/有限值/冻结权重等必要保护保留。
+
+## 首轮入口与历史命令
+
+[正式CLI](scripts/run_m7_experiment.py) 同时支持两种显式profile；[首轮启动器](scripts/m7_formal.sh)与首轮profile仍对应**已完成的batch64实验**，不是batch256入口。以下仅保留历史用法，不是要求重跑：
+
+```bash
+bash scripts/m7_formal.sh          # 仅显示原有命令，不启动GPU。
+# 首轮已执行的流程用法；旧输出目录已存在，不能直接再次运行：
+# bash scripts/m7_formal.sh prepare
+# bash scripts/m7_formal.sh start
+```
+
+旧预检器与有界pilot入口仅作历史工具，不再使用；当前操作边界以 [M7协议](M7_PROTOCOL.md) 为准。
 
 ### 历史准备记录（不再作为启动前提）
+
+以下均为当时状态，保留失败、测试数量和“尚未训练”等原始叙述，不代表当前完成状态；其中“最新”仅指对应记录时点。
 
 2026-11-15最新环境状态：另获一次最多30分钟的缓存续接授权后，**118.766秒内完成全67个缓存wheel官方核验、离线依赖/项目安装、pip check、固定版本导入与适用Linux CPU验收**，新下载wheel为0。Linux单测 **183项通过、2项真实tokenizer测试NOT RUN**（缺少固定缓存，未下载）；本地Windows185项回归通过。范围状态为 **PASS_APPLICABLE_CPU，不是185项Linux全通过、CUDA通过或M7完成**。最新证据见 [CPU环境验收报告](reports/m7_environment_cpu_20261115.md) 和 [机器索引](reports/m7_environment_cpu_20261115.json)。
 
@@ -58,6 +120,10 @@ bash scripts/m7_formal.sh start    # N250 → Full/Random8/Adaptive8各3epochs �
 2026-11-16最新实际运行：另获批准后通过SSH增量Git bundle成功部署固定SHA **`397df807…`**，新旧repo均clean、配置/旧审计哈希未变。远端CPU **303项实际通过、30项跳过、另2项NOT RUN**（缺固定0.5B tokenizer缓存，不能称335项全通过）。随后一次N1/N250 CUDA阶段在首条N1**未消融baseline**的预测位置遇到非有限logits，13.634秒退出；N1未完成、N250/Top8/pilot/GPU续跑均未执行，optimizer steps0，GPU已释放。CPU检查全部338个存储张量及其FP16转换均有限；eager FP16 QK点积中间溢出是有合成证据的可能机制，**真实首个异常算子尚未定位**。未重跑、未换精度/backend、未启动正式训练。详见[CUDA基线失败报告](reports/m7_cuda_calibration_failure_20261116.md)与[机器索引](reports/m7_cuda_calibration_failure_20261116.json)。
 
 ## 代码阅读与注释约定
+
+从头梳理项目请先读 [代码研读手册](docs/CODE_READING_GUIDE.md)：按“入口与配置 → 数据 → 校准选层 → 选择性 LoRA → 训练与恢复 → 评估与结果”展开，附核心函数导航、张量/数学示例、历史模块与测试阅读地图，以及修改时的关联约束。
+
+本文“历史准备记录”和M0–M6章节保留了当时的“准备中”“尚未训练”等叙述，不代表当前状态。首轮结果见 [REPRO_PLAN.md 的正式结果节](REPRO_PLAN.md#正式实验结果2026-11-16-完成)，当前完成状态与batch256计划以本页顶部和 [M7运行协议](M7_PROTOCOL.md) 为准。研读手册区分M0–M6工程smoke和M7正式流程；阅读不要求补跑测试、N1或pilot。
 
 源码、脚本和测试使用中文注释/docstring，重点说明预测位置、padding/截断、答案隔离、hook 生命周期、离线加载和结果保留等隐含约束。后续新增或修改代码也必须遵循 [CLAUDE.md 的代码注释规范](CLAUDE.md#代码注释规范现有代码及后续新增修改代码均适用)；关键逻辑详细解释，简单语句不逐行复述。
 
@@ -224,14 +290,14 @@ Full实测72个Q/K/V投影、144个A/B张量；K-layer各21个投影、42个张�
 
 详见 [M6报告](reports/m6_validation.md)、[机器索引](reports/m6_validation.json) 和 [协议与偏差](PAPER_SPEC.md#m6-统一基线与评估协议-复现决策)。当前评估模块已接入比较CLI，未单独提供正式 `evaluate.py`。M6完成后停止，不自动进入M7、下载、改依赖或提交/推送；正式数据/评估协议与GPU成本须由用户确认。
 
-## 后续阶段前的待核验清单
+## 与作者原实验对齐仍待核验的事项
 
-以下条目均为 **[待核验]**，不是论文事实；详细状态见 [PAPER_SPEC.md 第 7 节](PAPER_SPEC.md#7-开放问题及处理)：
+本项目自己的模型/data revision、抽样索引、监督输入和首轮结果已有记录；下列 **[待核验]** 指的是能否与作者原运行逐项一致，不是资源尚未准备。更多历史问题见 [PAPER_SPEC.md 第7节](PAPER_SPEC.md#7-开放问题及处理)：
 
-- Q01：数据集精确版本、训练样本 ID 和抽样索引。
-- Q02：原作者逐 token prompt 模板、预测位置和精确截断边界；Appendix C.2 的 512-token 截断及 pad 到 8 的倍数已核查。
-- Q03：作者实际使用的模型权重 revision 仍待核验；本项目 M1 的模型 SHA、tokenizer 和依赖版本已记录。
-- Q04：训练loss mask、样本拼接方式、commonsense答案抽取及math任务专用解析的具体实现；Appendix C.3的无in-context examples与greedy解码已核查。
-- Q05：作者完整代码的发布状态。
+- Q01：作者实际的数据版本、训练/校准/评估样本ID与抽样索引，是否与本项目固定样本一致。
+- Q02：作者逐token prompt模板、special tokens与精确截断边界；AppendixC.2只明确训练max512、超长截断与pad到8倍数，不能据此还原全部输入。
+- Q03：作者实际模型权重revision；本项目的固定1.5B模型、权重字节与真实结构已有记录，不等于与作者版本一致。
+- Q04：作者训练loss mask、reduction、样本拼接与shuffle/尾组策略、答案抽取的完整实现。当前none/drop与答案/EOS监督是复现决策。
+- Q05：作者完整代码的发布状态，以及Table1实际有效batch口径；正文Section4.5的64与附录C.2的四卡总256尚未消歧。
 
 M0 没有核查论文算法章节；M1 已核查第 3.1 节的 0.5B 模型与 24 层描述；M2 已核查第 4.3 节及附录 E.1–E.4 的数据依据；M3 已按第 4.3 节公式 (4)、Algorithm 1 第 5–6 行及附录 E.2 实现独立、无梯度的子模块输出消融。M4 核查 PDF 第 6 页的第 4.3 节公式 (4)–(5)、Algorithm 1 第 3–12 行和第 4.4 节，完成对应评分与全层 Top-K 实现及真实 N=30 smoke 验收。M5 核查 Section 4.5 / 5.1 及 Appendix C.1–C.2（PDF 第 7、18–19 页），完成选择性 LoRA 和受限 CPU 训练/保存恢复验收。M6核查Table2 / Section5.3、第5.4节和Appendix C.3（第8–9、19页），完成三基线统一接口与真实CPU工程smoke，不混同论文主表准确率与选层PPL实验；正式数据版本、作者完整模板和loss mask仍待核验。后续按 [CLAUDE.md 的论文原文使用规范](CLAUDE.md#论文原文使用规范) 继续按需核查，不把工程假设表述为作者原配置。

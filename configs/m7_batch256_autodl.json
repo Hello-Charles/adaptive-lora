@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "protocol_config": "configs/qwen2_5_1_5b_commonsense_r16_batch256.json",
+  "python": "/root/autodl-tmp/adaptive-lora-m7-20261115-02/venv/bin/python",
+  "data_root": "/root/autodl-tmp/adaptive-lora-m7-data-20261115-04",
+  "snapshot": "/root/autodl-tmp/adaptive-lora-m7-data-20261115-04/models/qwen25_1_5b_8faed761/models--Qwen--Qwen2.5-1.5B/snapshots/8faed761d45a263340a0528343f099c05c9a4323",
+  "work_dir": "/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work",
+  "audit_sha256": "840fba0ca65d436587c6941b89e066689682c73bbcff8be6cd179c0eb69202f9",
+  "sampling_sha256": "76a61e01d6e0b2400b4870ed54b6d0a5afa12347389f14d19d58b05164288c3b",
+  "attention_backend": "sdpa",
+  "checkpoint_every": 39,
+  "skip_pretraining_tests": true,
+  "reuse_source": {
+    "profile_config": "configs/m7_formal_autodl.json",
+    "profile_sha256": "19dd4359f688b8d6de7db4a59cf90de2a3b022ac7feb7604d69b1c926a4e211d",
+    "config_sha256": "e5e8dad366dc26198d41c9a0ffad3715a30a0c020a4146b02d3e77cb17e3c87f",
+    "source_commit": "15d977797e9b2b0024453df67141ffd23d694fbb",
+    "implementation_sha256": "9db2dab998184ee704c6a924d8f3b324fe23c73a3bc618e17ffa3e3aec6568b6"
+  },
+  "reuse_note": "[复现决策] 2026-11-22单卡batch256对照：prepare逐字节复制首轮输入，reuse-calibration引用真实N250和实际Random8/Adaptive8层集合，不运行新校准；配置与来源身份不一致即停，不修改旧文件。默认仅显示命令，GPU仍须明确授权；本地实现未运行测试，未部署或执行正式实验。"
+}

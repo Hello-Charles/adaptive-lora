@@ -1,11 +1,10 @@
-"""M7正式实验的顺序执行层：数据准备、一次N250、三方法完整训练与统一评估。
+"""M7正式执行层：首轮N250或batch256来源复用、三方法完整训练与统一评估。
 
-没有单测/N1/pilot/数值诊断前置。prepare仅使用既有本地资源，不加载模型或使用CUDA；其他
-阶段由CLI显式--execute启动。保留计算所需的输入身份、有限值、冻结/LoRA白名单与hook清理，
+没有单测/N1/pilot/数值诊断前置。prepare/reuse-calibration/summarize不执行模型前向；
+GPU阶段由CLI显式--execute启动。保留计算所需的输入身份、有限值、冻结/LoRA白名单与hook清理，
 这些不是额外测试作业。所有阶段新建目录，失败不重试、不降配，原始样本与生成结果留远端。
 """
 import gc
-import hashlib
 import importlib.metadata
 import json
 import os
@@ -16,47 +15,50 @@ import subprocess
 import time
 
 from adaptive_lora.artifacts import write_json
-from adaptive_lora.m7_protocol import load_m7_config, protocol_sha256
+from adaptive_lora.m7_protocol import (
+    BATCH256_PROFILE, load_m7_config, protocol_sha256, training_plan,
+)
+from adaptive_lora.m7_run_io import canonical_sha, file_sha, read_json, require
 
 ROOT = Path(__file__).resolve().parents[2]
 METHODS = ('full', 'random_k', 'adaptive_k')
 
 
-def file_sha(path):
-    """文件字节指纹用于运行身份，不是来源认证或匿名化；不修改原始资源。"""
-    digest = hashlib.sha256()
-    with Path(path).open('rb') as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
-            digest.update(chunk)
-    return digest.hexdigest()
+def load_context(profile_path, *, allow_reuse=True):
+    """读取独立运行身份和完整组计划；batch256只能显式引用已固定的batch64来源。
 
-
-def canonical_sha(value):
-    """有序列表保留顺序，字典排序；用于抽样、协议和恢复身份的一致编码。"""
-    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False)
-    return hashlib.sha256(raw.encode('utf-8')).hexdigest()
-
-
-def require(condition, message):
-    """不自动修复不一致输入；错误文本不得包含题面或答案。"""
-    if not condition:
-        raise ValueError(message)
-
-
-def load_context(profile_path):
-    """读独立运行配置，不修改已冻结论文配置；本地资源缺失时直接报错，不下载/安装。"""
+    本函数只读本地配置，不连接服务器。来源配置/profile必须匹配记录的字节哈希；
+    新旧work不能互相包含，避免新结果写入旧实验。allow_reuse=False用于禁止来源链
+    递归或循环；不把改变profile当成旧checkpoint可跨实验续训的许可。
+    """
     profile_path = Path(profile_path).resolve()
-    profile = json.loads(profile_path.read_text(encoding='utf-8'))
+    profile = read_json(profile_path)
     require(profile.get('schema_version') == 1, 'Unsupported execution profile')
     require(profile.get('attention_backend') in ('sdpa', 'eager'), 'Unsupported attention backend')
     require(type(profile.get('checkpoint_every')) is int and profile['checkpoint_every'] > 0,
             'checkpoint_every must be positive')
     protocol_path = ROOT / profile['protocol_config']
     config = load_m7_config(protocol_path)
-    return {'profile': profile, 'profile_sha256': file_sha(profile_path), 'config': config,
-            'config_sha256': file_sha(protocol_path), 'protocol_sha256': protocol_sha256(config),
-            'work': Path(profile['work_dir']), 'snapshot': Path(profile['snapshot']),
-            'data_root': Path(profile['data_root'])}
+    ctx = {'profile': profile, 'profile_sha256': file_sha(profile_path), 'config': config,
+           'config_sha256': file_sha(protocol_path), 'protocol_sha256': protocol_sha256(config),
+           'work': Path(profile['work_dir']).resolve(), 'snapshot': Path(profile['snapshot']),
+           'data_root': Path(profile['data_root']), 'plan': training_plan(config)}
+    if config['profile'] == BATCH256_PROFILE:
+        from adaptive_lora.m7_reuse import validate_source_context
+        require(allow_reuse, 'Nested reuse sources are not supported')
+        source = profile.get('reuse_source')
+        require(isinstance(source, dict) and set(source) == {
+            'profile_config', 'profile_sha256', 'config_sha256', 'source_commit', 'implementation_sha256'},
+            'Batch256 requires an explicit pinned batch64 source')
+        source_path = (ROOT / source['profile_config']).resolve()
+        require(source_path != profile_path, 'Reuse source cannot be the current profile')
+        ctx['source'] = load_context(source_path, allow_reuse=False)
+        validate_source_context(ctx)
+        require(profile['checkpoint_every'] == ctx['plan']['optimizer_steps_per_epoch'],
+                'Batch256 checkpoint interval must match one epoch')
+    else:
+        require('reuse_source' not in profile, 'Batch64 cannot silently reuse another run')
+    return ctx
 
 
 def _environment():
@@ -85,12 +87,24 @@ def _new_directory(path):
     return path
 
 
+def output_path(ctx, path):
+    """检查新实验输出不触碰旧来源根；CLI和直接阶段调用共同使用，不创建目录。"""
+    path = Path(path)
+    if 'source' in ctx:
+        from adaptive_lora.m7_reuse import protect_source_output
+        protect_source_output(ctx, path)
+    return path
+
+
 def prepare_data(ctx, output=None):
-    """重用固定审计清单，装配正式输入到私有文件；不做模型前向或单测。
+    """首轮从审计装配；batch256只复制已绑定的首轮字节，不重新分词或抽样。
 
     训练目标只取output，校准只取instruction/input；评估参考答案单独保存，不送入生成。
     固定原抽样，不重抽、不跳过坏行。路径和已下载缓存的生命周期由调用者负责。
     """
+    if 'source' in ctx:
+        from adaptive_lora.m7_reuse import prepare_inputs
+        return prepare_inputs(ctx, output_path(ctx, output or ctx['work'] / 'prepared'), _run_identity(ctx))
     from transformers import AutoTokenizer
     from adaptive_lora.m7_batches import prepare_supervised_examples
     from adaptive_lora.m7_dataset import read_verified_rows, selected_records
@@ -151,8 +165,8 @@ def prepare_data(ctx, output=None):
                 'model_revision': config['model']['revision'], 'sampling_sha256': profile['sampling_sha256'],
                 'audit_file_sha256': profile['audit_sha256'], 'train_samples': len(training),
                 'calibration_samples': len(calibration), 'evaluation_samples': {k: len(v) for k, v in evaluation.items()},
-                'samples_planned_used_per_epoch': 9984, 'samples_planned_dropped_per_epoch': 16,
-                'optimizer_steps_per_method': 468, 'tests_executed': False, 'formal_training_started': False}
+                **training_plan(config, len(training)),
+                'tests_executed': False, 'formal_training_started': False}
     write_json(output / 'manifest.json', manifest)
     return manifest
 
@@ -160,18 +174,26 @@ def prepare_data(ctx, output=None):
 def _prepared(ctx, directory=None):
     """使用已生成输入，不要求测试报告；内容哈希避免恢复时误换样本/labels。"""
     directory = Path(directory or ctx['work'] / 'prepared')
-    manifest = json.loads((directory / 'manifest.json').read_text(encoding='utf-8'))
+    manifest = read_json(directory / 'manifest.json')
     require(manifest['status'] == 'DATA_PREPARED_NO_MODEL_EXECUTED', 'Data preparation incomplete')
     require(manifest['config_sha256'] == ctx['config_sha256'] and manifest['profile_sha256'] == ctx['profile_sha256'],
             'Prepared data configuration differs')
+    if 'source' in ctx:
+        from adaptive_lora.m7_reuse import assert_reuse
+        assert_reuse(ctx, manifest)
+        require(_environment() == manifest['source_reuse']['source_environment'],
+                'Control environment differs from source')
+        require(all(manifest.get(key) == value for key, value in ctx['plan'].items()),
+                'Prepared control plan differs')
     return directory, manifest
 
 
 def _artifact(prepared, manifest, name):
     """只解析已绑定文件；不从数据目录导入Python或反序列化pickle。"""
     path = prepared / name
-    require(file_sha(path) == manifest['files'][name]['sha256'], 'Prepared input bytes changed')
-    return json.loads(path.read_text(encoding='utf-8'))
+    require(path.stat().st_size == manifest['files'][name]['bytes'] and
+            file_sha(path) == manifest['files'][name]['sha256'], 'Prepared input bytes changed')
+    return read_json(path, max_bytes=512 * 1024 * 1024)
 
 
 def setup_gpu():
@@ -214,8 +236,18 @@ def _base(ctx):
     return model
 
 
+def reuse_calibration(ctx, output=None, prepared_dir=None):
+    """batch256的CPU来源引用阶段；复制真实N250产物，明确记录本次零前向而非新校准。"""
+    from adaptive_lora.m7_reuse import reuse_calibration as reuse_source_calibration
+    require('source' in ctx, 'Calibration reuse requires the batch256 profile')
+    prepared, manifest = _prepared(ctx, prepared_dir)
+    return reuse_source_calibration(ctx, prepared, manifest,
+                                   output_path(ctx, output or ctx['work'] / 'calibration'), _run_identity(ctx))
+
+
 def calibrate(ctx, output=None, prepared_dir=None):
-    """直接进行正式N250，不运行N1或pilot；核心校准器继续负责固定原token和hook异常清理。"""
+    """首轮直接正式N250；batch256必须显式复用已有来源，不能悄悄启动新GPU校准。"""
+    require('source' not in ctx, 'Batch256 uses reuse-calibration, not a new GPU calibration')
     import torch
     from adaptive_lora.calibration import calibrate_model
     from adaptive_lora.model_loader import discover_layer_modules
@@ -258,9 +290,9 @@ def calibrate(ctx, output=None, prepared_dir=None):
 
 
 def _selection(ctx, prepared, path=None):
-    """Adaptive层来自本次真实N250，不从旧smoke、默认层或测试输出补造。"""
+    """读取真实N250选层；batch256额外绑定首轮来源及固定的三方法层集合。"""
     path = Path(path or ctx['work'] / 'calibration/selection.json')
-    value = json.loads(path.read_text(encoding='utf-8'))
+    value = read_json(path)
     require(value['config_sha256'] == ctx['config_sha256'] and value['profile_sha256'] == ctx['profile_sha256'],
             'Selection configuration differs')
     require(value['prepared_manifest_sha256'] == file_sha(prepared / 'manifest.json'), 'Selection data identity differs')
@@ -269,6 +301,23 @@ def _selection(ctx, prepared, path=None):
             and all(type(i) is int and 0 <= i < 28 for i in selected), 'Invalid N250 Top8 selection')
     require(file_sha(path.parent / 'calibration.private.json') == value['calibration_file_sha256'],
             'Calibration output bytes changed')
+    if 'source' in ctx:
+        _, manifest = _prepared(ctx, prepared)
+        reuse = manifest['source_reuse']
+        require(value.get('source_reuse_sha256') == canonical_sha(reuse) and
+                value.get('source_selection_sha256') == reuse['files']['calibration/selection.json']['sha256'] and
+                value.get('selected_layers_by_method') == reuse['selected_layers_by_method'] and
+                sorted(selected) == reuse['selected_layers_by_method']['adaptive_k'] and
+                value['base_fingerprint'] == reuse['training_identities']['full']['base_fingerprint'] and
+                value['calibration_file_sha256'] == reuse['files']['calibration/calibration.private.json']['sha256'],
+                'Reused selection differs from the pinned source')
+        source_selection = path.parent / 'source-selection.json'
+        require(file_sha(source_selection) == value['source_selection_sha256'] and
+                read_json(source_selection)['selected_ranked'] == selected,
+                'Original ranked selection bytes changed')
+        marker = read_json(path.parent / 'summary.json')
+        require(marker['status'] == 'FORMAL_CALIBRATION_REUSED' and marker['forward_evaluations'] == 0 and
+                marker['selection_sha256'] == file_sha(path), 'Calibration reuse is incomplete')
     return value, file_sha(path)
 
 
@@ -279,8 +328,13 @@ def _training_objects(ctx, method, selection):
     from adaptive_lora.m7_training import resolve_amp
     require(method in METHODS, 'Unknown experiment method')
     config = ctx['config']['training']
-    selected = list(range(28)) if method == 'full' else (
-        random.Random(config['random_layer_seed']).sample(range(28), 8) if method == 'random_k' else selection['selected_ranked'])
+    if 'source' in ctx:
+        # 直接采用首轮实际identity中的升序层集合，不因新实验重新抽Random层或重排Top8。
+        selected = selection['selected_layers_by_method'][method]
+    else:
+        selected = list(range(28)) if method == 'full' else (
+            random.Random(config['random_layer_seed']).sample(range(28), 8)
+            if method == 'random_k' else selection['selected_ranked'])
     _seed()
     setup = attach_selective_lora(_base(ctx), selected, expected_layers=28, rank=config['rank'], alpha=config['alpha'],
                                   revision=ctx['config']['model']['revision'])
@@ -299,10 +353,10 @@ def _training_identity(ctx, method, setup, manifest, examples, selection_sha):
     """把数据、实际监督张量、backend和方法共同绑定到训练断点，避免换输入后误续跑。"""
     from adaptive_lora.m7_session import supervised_examples_sha256
     training = ctx['config']['training']
-    return {'model_revision': ctx['config']['model']['revision'], 'base_fingerprint': setup.base_fingerprint['sha256'],
+    identity = {'model_revision': ctx['config']['model']['revision'], 'base_fingerprint': setup.base_fingerprint['sha256'],
             'protocol_sha256': ctx['protocol_sha256'], 'sampling_sha256': manifest['sampling_sha256'],
             'order_sha256': canonical_sha([x['sample_id'] for x in examples]), 'epochs': training['epochs'],
-            'micro_batches_per_epoch': len(examples) // training['micro_batch_size'],
+            'micro_batches_per_epoch': training_plan(ctx['config'], len(examples))['micro_batches_per_epoch'],
             'micro_batch_size': training['micro_batch_size'], 'accumulation': training['gradient_accumulation'],
             'training_order': training['training_order'], 'final_partial_group': training['final_partial_group'],
             'method': method, 'selected_layer_indices': list(setup.selected_layers), 'rank': setup.rank, 'alpha': setup.alpha,
@@ -310,22 +364,36 @@ def _training_identity(ctx, method, setup, manifest, examples, selection_sha):
             'profile_sha256': ctx['profile_sha256'], 'attention_backend': ctx['profile']['attention_backend'],
             'implementation_sha256': _run_identity(ctx)['implementation_sha256'],
             'precision': 'base_fp16_adapter_fp32_amp_fp16', 'train_seed': training['train_seed']}
+    if 'source' in ctx:
+        reuse = manifest['source_reuse']
+        original = reuse['training_identities'][method]
+        # 这些字段跨batch必须相同；协议/profile/实现/累积数和selection文件身份则属于新实验。
+        invariant_keys = ('model_revision', 'base_fingerprint', 'sampling_sha256', 'order_sha256', 'epochs',
+                          'micro_batches_per_epoch', 'micro_batch_size', 'training_order', 'final_partial_group',
+                          'method', 'selected_layer_indices', 'rank', 'alpha', 'supervised_examples_sha256',
+                          'attention_backend', 'precision', 'train_seed')
+        require(all(identity[key] == original[key] for key in invariant_keys),
+                'Control training inputs or non-batch settings differ from source')
+        identity['source_reuse_sha256'] = canonical_sha(reuse)
+        identity['source_training_identity_sha256'] = canonical_sha(original)
+    return identity
 
 
 def train(ctx, method, output=None, prepared_dir=None, selection_path=None, resume_from=None):
-    """正式跑完整3 epochs（none/drop共468步）；按epoch间隔存档，恢复仅接受完整组断点。
+    """按配置推导完整3 epochs（batch64为468步，batch256为117步），只存安全组边界。
 
     这是正式训练而非pilot。调用者必须显式启动并承担GPU成本；OOM/非有限值直接失败，
     不缩batch、不量化、不重抽。输出与resume源必须不同，原失败目录保留。
     """
     import torch
     from adaptive_lora.m7_session import run_training_session
+    output = output_path(ctx, output or ctx['work'] / ('train-' + method))
     prepared, manifest = _prepared(ctx, prepared_dir)
     examples = _artifact(prepared, manifest, 'train.private.json')
+    plan = training_plan(ctx['config'], len(examples))
     selection, selection_sha = _selection(ctx, prepared, selection_path)
     setup, optimizer, autocast, scaler, audit = _training_objects(ctx, method, selection)
     identity = _training_identity(ctx, method, setup, manifest, examples, selection_sha)
-    output = Path(output or ctx['work'] / ('train-' + method))
     _seed()
     torch.cuda.reset_peak_memory_stats()
     def progress(record):
@@ -333,11 +401,17 @@ def train(ctx, method, output=None, prepared_dir=None, selection_path=None, resu
         print(json.dumps({'method': method, **record}, allow_nan=False), flush=True)
     summary = run_training_session(setup=setup, examples=examples, optimizer=optimizer, scaler=scaler,
         autocast=autocast, device='cuda:0', identity=identity, directory=output,
-        micro_batch_size=ctx['config']['training']['micro_batch_size'], max_steps=468,
+        micro_batch_size=ctx['config']['training']['micro_batch_size'],
+        max_steps=plan['optimizer_steps_per_method'],
         checkpoint_every=ctx['profile']['checkpoint_every'], resume_from=resume_from, on_step=progress)
-    require(summary['all_epochs_complete'] and summary['position']['global_step'] == 468, 'Training did not finish the plan')
+    require(summary['all_epochs_complete'] and summary['position'] == plan['final_position'],
+            'Training did not finish the complete-group plan')
+    # 已完成的源断点不再产生更新或新checkpoint；拒绝写出路径为None的伪完成结果。
+    # 这类断点应通过原完整训练result直接evaluate，而不是再次调用train。
+    require(summary['latest_checkpoint'] is not None, 'No new checkpoint; use the completed training result for evaluation')
     result = {**_run_identity(ctx), 'status': 'FORMAL_TRAINING_COMPLETE', 'method': method, 'identity': identity,
-              'audit': audit, 'session': summary, 'checkpoint_directory': summary['latest_checkpoint'],
+              'audit': audit, 'session': summary, 'training_plan': plan,
+              'checkpoint_directory': summary['latest_checkpoint'],
               'peak_allocated_bytes': torch.cuda.max_memory_allocated(), 'peak_reserved_bytes': torch.cuda.max_memory_reserved(),
               'formal_training_started': True}
     write_json(output / 'result.json', result)
@@ -345,34 +419,67 @@ def train(ctx, method, output=None, prepared_dir=None, selection_path=None, resu
 
 
 def summarize(ctx, output=None):
-    """汇总三方法已完成结果，不运行模型；明确Full与K8不是同参数预算。
+    """汇总完整三方法；batch256另写与只读首轮的差值JSON/CSV，完成标记最后写出。
 
-    续跑时session时间/显存只代表最后一次会话，不能冒充完整训练累计成本。
+    不运行模型或独立重评分。续跑时间/显存只表示最后session，不冒充累计成本；
+    标准目录仍为默认输入，自定义恢复输出须由调用者明确选择相应结果目录。
     """
     import csv
+    output = output_path(ctx, output or ctx['work'] / 'comparison')
+    manifest = _prepared(ctx)[1] if 'source' in ctx else None
+    plan = ctx['plan']
+    tasks = {row['task']: row['sample_count'] for row in ctx['config']['dataset']['evaluation_files']}
     rows = []
     for method in METHODS:
-        metrics = json.loads((ctx['work'] / ('eval-' + method) / 'metrics.json').read_text(encoding='utf-8'))
-        trained = json.loads((ctx['work'] / ('train-' + method) / 'result.json').read_text(encoding='utf-8'))
-        require(metrics['status'] == 'FORMAL_EVALUATION_COMPLETE' and trained['status'] == 'FORMAL_TRAINING_COMPLETE',
-                'Cannot summarize incomplete experiment')
-        require(metrics['profile_sha256'] == trained['profile_sha256'] == ctx['profile_sha256'], 'Result profiles differ')
+        metrics = read_json(ctx['work'] / ('eval-' + method) / 'metrics.json')
+        trained = read_json(ctx['work'] / ('train-' + method) / 'result.json')
+        require(metrics['status'] == 'FORMAL_EVALUATION_COMPLETE' and trained['status'] == 'FORMAL_TRAINING_COMPLETE'
+                and metrics['method'] == trained['method'] == method, 'Cannot summarize incomplete experiment')
+        for key in ('config_sha256', 'protocol_sha256', 'profile_sha256'):
+            require(metrics[key] == trained[key] == ctx[key], 'Result configuration identities differ')
+        require(trained['session']['all_epochs_complete'] and trained['session']['position'] == plan['final_position']
+                and metrics['training_checkpoint'] == trained['checkpoint_directory'] and
+                metrics['selection_sha256'] == trained['identity']['selection_sha256'],
+                'Result checkpoint or complete-group plan differs')
+        require(metrics['total_examples'] == sum(tasks.values()) and
+                {task: value['total'] for task, value in metrics['task_counts'].items()} == tasks and
+                set(metrics['task_accuracies']) == set(tasks), 'Evaluation task counts differ')
+        if manifest is not None:
+            require(trained['identity']['source_reuse_sha256'] == canonical_sha(manifest['source_reuse']),
+                    'Control results refer to a different baseline')
         row = {'method': method, 'macro_accuracy': metrics['macro_accuracy'],
                'trainable_parameters': trained['audit']['trainable_parameter_elements'],
+               'effective_batch_size': plan['effective_batch_size'],
+               'gradient_accumulation': ctx['config']['training']['gradient_accumulation'],
+               'samples_used_per_epoch': plan['samples_planned_used_per_epoch'],
+               'samples_dropped_per_epoch': plan['samples_planned_dropped_per_epoch'],
                'optimizer_steps_total': trained['session']['position']['global_step'],
                'optimizer_steps_last_session': trained['session']['optimizer_steps_this_session'],
                'training_last_session_seconds': trained['session']['elapsed_seconds'],
                'peak_allocated_last_session_bytes': trained['peak_allocated_bytes'],
-               **{'accuracy_' + task: value for task, value in metrics['task_accuracies'].items()}}
+               **{'accuracy_' + task: metrics['task_accuracies'][task] for task in tasks}}
         rows.append(row)
-    output = _new_directory(output or ctx['work'] / 'comparison')
-    result = {**_run_identity(ctx), 'status': 'FORMAL_COMPARISON_COMPLETE', 'rows': rows,
+    result = {**_run_identity(ctx), 'status': 'FORMAL_COMPARISON_COMPLETE', 'rows': rows, 'training_plan': plan,
               'same_parameter_budget': False, 'cost_scope': 'Last session only if training resumed'}
-    write_json(output / 'summary.json', result)
+    batch_comparison = None
+    if manifest is not None:
+        from adaptive_lora.m7_reuse import compare_batches
+        batch_comparison = compare_batches(ctx, manifest, rows)
+        result['source_reuse_sha256'] = canonical_sha(manifest['source_reuse'])
+        result['batch_comparison_file'] = 'batch_comparison.json'
+    output = _new_directory(output)
     with (output / 'comparison.csv').open('x', encoding='utf-8', newline='') as handle:
         writer = csv.DictWriter(handle, fieldnames=list(rows[0]))
         writer.writeheader()
         writer.writerows(rows)
+    if batch_comparison is not None:
+        write_json(output / 'batch_comparison.json', batch_comparison)
+        delta_rows = batch_comparison['rows']
+        with (output / 'batch_comparison.csv').open('x', encoding='utf-8', newline='') as handle:
+            writer = csv.DictWriter(handle, fieldnames=list(delta_rows[0]))
+            writer.writeheader()
+            writer.writerows(delta_rows)
+    write_json(output / 'summary.json', result)
     return result
 
 
@@ -410,8 +517,10 @@ def evaluate(ctx, method, output=None, prepared_dir=None, selection_path=None, t
     from adaptive_lora.m7_checkpoint import restore_training_checkpoint
     from adaptive_lora.trainer import fingerprint_parameters, audit_lora, assert_base_unchanged
     from adaptive_lora.m7_protocol import score_commonsense, aggregate_commonsense
+    output = output_path(ctx, output or ctx['work'] / ('eval-' + method))
     prepared, manifest = _prepared(ctx, prepared_dir)
     examples = _artifact(prepared, manifest, 'train.private.json')
+    plan = training_plan(ctx['config'], len(examples))
     inputs = _artifact(prepared, manifest, 'evaluation_inputs.private.json')
     selection, selection_sha = _selection(ctx, prepared, selection_path)
     trained = json.loads((Path(training_dir or ctx['work'] / ('train-' + method)) / 'result.json').read_text(encoding='utf-8'))
@@ -422,11 +531,11 @@ def evaluate(ctx, method, output=None, prepared_dir=None, selection_path=None, t
     named = [(n, p) for n, p in setup.model.named_parameters() if p.requires_grad]
     position = restore_training_checkpoint(trained['checkpoint_directory'], named_trainable=named, optimizer=optimizer,
                                            scaler=scaler, expected_identity=identity)
-    require(position == {'epoch': 4, 'next_micro_batch': 0, 'global_step': 468}, 'Expected complete training checkpoint')
+    require(position == plan['final_position'], 'Expected the complete configured training checkpoint')
     setup.model.requires_grad_(False).eval()
     audit_lora(setup, trainable=False, allow_cuda=True)
     before = fingerprint_parameters(named, allow_cuda=True)
-    output = _new_directory(output or ctx['work'] / ('eval-' + method))
+    output = _new_directory(output)
     tokenizer = AutoTokenizer.from_pretrained(str(ctx['snapshot']), local_files_only=True, trust_remote_code=False)
     predictions = {}
     with (output / 'predictions.private.jsonl').open('x', encoding='utf-8') as handle:
@@ -447,7 +556,8 @@ def evaluate(ctx, method, output=None, prepared_dir=None, selection_path=None, t
     assert_base_unchanged(setup, allow_cuda=True)
     require(fingerprint_parameters(named, allow_cuda=True) == before, 'Evaluation changed adapter weights')
     metrics = {**_run_identity(ctx), **aggregate_commonsense(scores), 'status': 'FORMAL_EVALUATION_COMPLETE',
-               'method': method, 'selection_sha256': selection_sha, 'training_checkpoint': trained['checkpoint_directory'],
+               'method': method, 'selection_sha256': selection_sha, 'training_plan': plan,
+               'training_checkpoint': trained['checkpoint_directory'],
                'task_counts': {s['task']: {'correct': s['correct'], 'total': s['total']} for s in scores}}
     write_json(output / 'metrics.json', metrics)
     return metrics

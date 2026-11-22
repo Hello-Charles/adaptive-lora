@@ -24,6 +24,10 @@ TASK_LABELS = {
 }
 DECISION_IDS = {"scope", "prompt", "supervision", "sampling", "answer_parser", "single_gpu_batch",
                 "mirror_source", "evaluation_truncation", "training_order", "final_partial_group"}
+# 两个已明确选择的实验身份分别绑定累积8/32；不把旧配置的固定值检查放宽为任意batch。
+BATCH64_PROFILE = "m7-commonsense-r16-single-gpu-v1"
+BATCH256_PROFILE = "m7-commonsense-r16-single-gpu-batch256-v1"
+PROFILE_ACCUMULATION = {BATCH64_PROFILE: 8, BATCH256_PROFILE: 32}
 PROMPT_WITHOUT_INPUT = (
     "Below is an instruction that describes a task. Write a response that appropriately completes the request.\n\n"
     "### Instruction:\n{instruction}\n\n### Response:\n"
@@ -100,16 +104,16 @@ def protocol_sha256(config):
 
 
 def validate_m7_config(config):
-    """验证本轮单卡commonsense/r16候选协议，失败抛ValueError，不修改输入。
+    """验证首轮batch64或独立batch256对照，失败抛ValueError，不修改输入。
 
-    固定论文目标与本次明确标注的候选复现决定；不自动接受0.5B/Top7旧结果、量化、
-    改rank或修改batch。将来改变实验范围应重新审查配置，而不是让此门禁悄悄兼容。
-    文件路径限定为已选公开数据布局；尚未读取数据，样本数和SHA仍只是待验收声明。
+    profile精确绑定累积8或32；其他训练/模型/评估固定值不变，不自动兼容任意超参。
+    新身份不代表数据已就绪、旧来源已复用或GPU已获授权；这些由正式执行层分别处理。
     """
     _keys(config, ("schema_version", "profile", "model", "dataset", "training", "protocol", "environment_candidate", "decisions"), "root")
     protocol_sha256(config)
     _same(config["schema_version"], 1, "schema_version")
-    _same(config["profile"], "m7-commonsense-r16-single-gpu-v1", "profile")
+    _require(isinstance(config["profile"], str) and config["profile"] in PROFILE_ACCUMULATION,
+             "Unsupported experiment profile")
     model = config["model"]
     _keys(model, ("id", "revision", "layer_count", "hidden_size", "attention_heads", "kv_heads", "config_git_blob_sha1", "weights_file", "weights_bytes", "weights_lfs_sha256", "metadata_source"), "model")
     for key, expected in {"id": "Qwen/Qwen2.5-1.5B", "layer_count": 28, "hidden_size": 1536, "attention_heads": 12, "kv_heads": 2, "weights_file": "model.safetensors", "metadata_source": "mirror_only_not_independently_authenticated"}.items():
@@ -148,6 +152,9 @@ def validate_m7_config(config):
     training = config["training"]
     _keys(training, (*_FIXED_TRAINING, "random_layer_seed"), "training")
     for key, expected in _FIXED_TRAINING.items():
+        # 只允许由实验身份决定accumulation，不能把首轮profile与32累积混用。
+        if key == "gradient_accumulation":
+            expected = PROFILE_ACCUMULATION[config["profile"]]
         _same(training[key], expected, "training." + key)
     _integer(training["random_layer_seed"], 0, 2**32 - 1, "random_layer_seed")
     _keys(config["protocol"], _FIXED_PROTOCOL, "protocol")
@@ -200,6 +207,37 @@ def effective_batch_size(micro_batch_size, gradient_accumulation, world_size):
     for value in (micro_batch_size, gradient_accumulation, world_size):
         _require(type(value) is int and value > 0, "Batch factors must be positive plain integers")
     return micro_batch_size * gradient_accumulation * world_size
+
+
+def training_plan(config, sample_count=None):
+    """按已确认none/drop推导完整组计划，不加载torch、模型或执行数据测试。
+
+    sample_count如提供必须等于固定抽样数，不能因坏行或漏样本而悄减步数。先丢不完整
+    micro-batch，再丢不完整累积组；返回实际使用/丢弃样本及最终游标，供准备、训练和
+    评估共享同一算术。该计划不是作者实际步数记录，亦不授权运行。
+    """
+    validate_m7_config(config)
+    count = config["dataset"]["train_samples"]
+    if sample_count is not None:
+        _require(type(sample_count) is int and sample_count == count, "Actual training count differs")
+    training = config["training"]
+    micro, accumulation = training["micro_batch_size"], training["gradient_accumulation"]
+    batches = count // micro
+    steps = batches // accumulation
+    _require(steps > 0, "No complete accumulation group")
+    used_micro = steps * accumulation
+    used_samples = used_micro * micro
+    total_steps = steps * training["epochs"]
+    return {
+        "micro_batches_per_epoch": batches, "micro_batches_used_per_epoch": used_micro,
+        "micro_batches_dropped_per_epoch": batches - used_micro,
+        "samples_planned_used_per_epoch": used_samples,
+        "samples_planned_dropped_per_epoch": count - used_samples,
+        "optimizer_steps_per_epoch": steps, "optimizer_steps_per_method": total_steps,
+        "effective_batch_size": effective_batch_size(micro, accumulation, training["world_size"]),
+        "final_position": {"epoch": training["epochs"] + 1, "next_micro_batch": 0,
+                           "global_step": total_steps},
+    }
 
 
 def build_preflight_report(config):
