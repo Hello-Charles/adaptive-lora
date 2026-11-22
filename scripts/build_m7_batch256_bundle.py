@@ -54,7 +54,9 @@ def refuse_private_paths():
                         '.arrow', '.jsonl', '.pem', '.key', '.p12', '.pdf'}
     for record in records:
         _, separator, name = record.partition(' ')
-        if not separator:
+        # rev-list可能给根tree附空路径；它没有文件名，不能索引PurePosixPath('').parts。
+        # 只跳过无路径对象，其子tree/blob仍由rev-list单独列出并执行相同私有路径筛查。
+        if not separator or not name:
             continue
         path = PurePosixPath(name)
         if (path.parts[0] in private_roots or path.suffix.lower() in private_suffixes or
