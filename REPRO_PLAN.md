@@ -4,7 +4,7 @@
 
 用户决定：**不再追加测试，直接准备环境、数据和正式实验代码。** M7不要求单测补齐、N1、pilot、独立结果复算或GPU恢复对照。已有报告留存，未运行的项目不记为通过；NaN/Inf、冻结权重、输入身份和hook异常清理等必要计算保护继续保留。
 
-首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照已完成本地源码及离线交付；用户迁移后，新机的模型/输入字节、环境与首轮完成记录已完成只读核对。**源码上传三次被工具自动权限层拦截（第二次已有用户明确批准），仍未部署、未执行CPU prepare/reuse、未启动、无新结果；实验测试NOT RUN。** 详见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
+首轮batch64正式实验已于2026-11-16完成，结果见下方记录。2026-11-22的batch256对照现已完成用户手动上传、固定源码 `f3fc5d2297ecb17335d158a09078a42f10205158` 部署及正式CPU prepare/reuse-calibration。**DATA_PREPARED_NO_MODEL_EXECUTED / FORMAL_CALIBRATION_REUSED，本次校准前向0；GPU未启动、无新训练结果，实验测试NOT RUN。** 见[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。此前三次自动上传权限拒绝仍保留在[历史阻塞记录](reports/m7_migrated_resources_ready_20261122.md)，不改写为成功。实际操作以[M7运行协议](M7_PROTOCOL.md)为准；[首轮profile](configs/m7_formal_autodl.json)与[新对照profile](configs/m7_batch256_autodl.json)明确分开。
 
 ## 已完成阶段
 
@@ -68,7 +68,7 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 
 历史过程/失败：[训练前集成](reports/m7_pretraining_20261116.md)、[TLS部署失败](reports/m7_pretraining_deploy_failure_20261116.md)、[离线部署与CUDA首基线失败](reports/m7_cuda_calibration_failure_20261116.md)。历史中“下一步需补测/诊断/pilot”等提议已被当前用户指令替代，不再构成启动前提；历史事实本身不删除或改写为成功。
 
-### batch256独立对照（2026-11-22本地实现，未部署、未启动）
+### batch256独立对照（2026-11-22已部署及CPU准备，GPU未启动）
 
 验收任务：仅将单卡累积8改为32及必要关联身份/步数，保留首轮数据、真实N250/Top8、Random8层集合、3epochs、学习率、none/drop和评分语义。
 
@@ -81,12 +81,12 @@ same_parameter_budget=False（Full28参数约为K8方法的3.5倍）。
 - [x] 按2026-11-22用户要求增加本地离线打包工具及服务器一次性部署/正式运行入口；只写源码，不连接服务器、不运行测试，不改训练/评估算法。
 - [x] 完成本地固定提交并实际生成离线包：源码 `f3fc5d2297ecb17335d158a09078a42f10205158`，bundle 714,858 bytes；四项SHA256及Git bundle完整性检查通过。首次打包失败与修复见[本地交付记录](reports/m7_batch256_local_delivery_20261122.md)，实验测试仍NOT RUN。
 - [x] 用户自行拷贝后，完成新机模型完整SHA256、四项prepared输入哈希、配置/audit pins、来源校准与三方法完成记录及环境版本的只读核对；新GPU型号差异保留，不称整盘/算法验证。
-- [ ] 传入本地离线包，以完整SHA部署新目录并复用既有环境。用户已明确批准传输及CPU准备，但工具自动权限层仍拒绝完整Git历史上传；三次命令均未执行。公开push仍单独审批，不作为离线启动前提。
-- [ ] 实际CPU prepare/reuse-calibration并记录完整来源绑定；只读核对不替代该阶段，尚未创建新prepared或复用selection。
+- [x] 用户手动上传完整离线交付包，助手核对文件身份并在新目录精确部署完整SHA，repo clean。此前三次工具拒绝仍保留，不算自动传输成功；未公开push。
+- [x] 正式CPU prepare/reuse-calibration成功，绑定首轮19项来源，保存新prepared及复用selection、prepared.ok；训练10000、校准250、评估7500，本次前向0。
 - [ ] 用户另行明确启动GPU后，三方法各117步与7,500条评估；当前无新checkpoint、分数或性能数据。
 - [ ] 保存batch64/256比较及局限；单seed固定epochs对照考察batch/更新频率的联合影响，不预设因果。
 
-**NOT RUN**：配置/CLI/训练代码均未执行验证，未运行实验测试。2026-11-22续轮本地Bash/Git已恢复，首次 `git diff --check` 因3处Markdown行尾空格失败，清理后成功；这仅是源码格式检查，不记作算法或实验测试PASS。此前 `expor: command not found` 保留为历史阻塞。原文Section4.5有效64与AppendixC.2四卡256的口径仍待核验，117是本项目drop规则推导，不是作者实际步数记录。完整实施与命令见[M7协议第6节](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。
+**NOT RUN**：实验测试、训练与评估未运行；正式CPU prepare/reuse CLI已实际成功，不再称所有CLI均未执行。2026-11-22续轮本地Bash/Git已恢复，首次 `git diff --check` 因3处Markdown行尾空格失败，清理后成功；这仅是源码格式检查，不记作算法或实验测试PASS。此前 `expor: command not found` 保留为历史阻塞。原文Section4.5有效64与AppendixC.2四卡256的口径仍待核验，117是本项目drop规则推导，不是作者实际步数记录。完整实施与命令见[M7协议第6节](M7_PROTOCOL.md#6-batch256对照已部署及cpu准备gpu未启动)。
 
 ## M8 — 正式复现报告
 

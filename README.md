@@ -4,7 +4,7 @@
 
 ## 当前范围：M0–M6 已验收，M7 首轮正式实验已完成
 
-状态更新：**2026-11-22**。M7 首轮 batch64 实验已于 **2026-11-16** 完成真实N250校准、三方法各3 epochs训练、各7,500条评估和JSON/CSV汇总。**batch256对照的本地配置与执行支持已实现**，但按用户要求未运行测试，**未部署、未启动、无新结果**；本次实现不授权连接服务器或启动GPU作业，M8完整复现报告仍未完成。
+状态更新：**2026-11-22**。M7 首轮 batch64 实验已于 **2026-11-16** 完成真实N250校准、三方法各3 epochs训练、各7,500条评估和JSON/CSV汇总。**batch256已部署固定源码并完成CPU输入/真实校准复用，停在可启动状态**；按用户要求未运行测试，**GPU未启动、无新训练结果**。详见[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)；CPU准备不授权GPU作业，M8完整复现报告仍未完成。
 
 M0–M6是此前的0.5B/24层CPU工程smoke：M4完成N30/Top7，M5完成三步训练及adapter恢复，M6完成Full/Random7/Adaptive7统一接口。M6当时162项测试通过、三方法合成smoke exact-match均0/3，这些历史记录不是1.5B正式任务准确率，也不是新入口的测试结论。详见 [进度记录](REPRO_PLAN.md)、[M4](reports/m4_validation.md)、[M5](reports/m5_validation.md) 和 [M6](reports/m6_validation.md)。
 
@@ -25,11 +25,11 @@ M0–M6是此前的0.5B/24层CPU工程smoke：M4完成N30/Top7，M5完成三步�
 
 Full/K8不是同参数预算：Full的LoRA参数量为K8的3.5倍。本次没有重现Adaptive优于Full的排序，差异原因尚未确认，不能因流程完成或数值有限就认定实现与作者逐项一致。逐任务结果见 [正式结果记录](REPRO_PLAN.md#正式实验结果2026-11-16-完成)，产物位置与完成状态见 [M7协议](M7_PROTOCOL.md#5-首轮完成记录与当前操作边界)。
 
-首轮结果原保存在服务器 formal-ready-01 的 work 目录；GitHub代码与文字记录不是checkpoint或私有结果的完整备份。2026-11-22用户克隆到新机并自行拷贝资源，已完成迁移后的模型/输入字节与环境/首轮完成标记只读核对；不是整盘独立验收。新机报告为 `NVIDIA vGPU-48GB`、可见约24GB，不认定等同旧RTX4090。源码上传被工具自动权限层拦截，尚未部署或CPU prepare，见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。
+首轮结果原保存在服务器 formal-ready-01 的 work 目录；GitHub代码与文字记录不是checkpoint或私有结果的完整备份。2026-11-22用户克隆到新机并自行拷贝资源，已完成迁移后的模型/输入字节与环境/首轮完成标记只读核对；不是整盘独立验收。新机报告为 `NVIDIA vGPU-48GB`、可见约24GB，不认定等同旧RTX4090。用户已手动上传完整交付包，随后固定SHA部署及CPU prepare/reuse成功，见[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。此前自动权限拒绝保留在[历史记录](reports/m7_migrated_resources_ready_20261122.md)，不算自动传输成功。
 
 旧FP16/eager首条baseline非有限值失败仍保留；后来的SDPA正式运行已完成，但未定位旧失败的首个异常算子，也未做backend因果对照。2026-11-16用户“不再追加测试”的要求继续生效：不补单测、N1、pilot或额外诊断，不把这些作为对照实验前提；正式计算仍保留有限值、冻结权重、身份与hook清理保护。
 
-## M7 新增对照：batch256（本地已实现，未部署、未启动）
+## M7 新增对照：batch256（已部署及CPU准备，GPU未启动）
 
 **[复现决策/方案记录，2026-11-22]** 在单卡上将 `gradient_accumulation` 从8改为32，以比较batch64与batch256的训练结果。目的在于考察batch与更新频率的联合影响，不预设它就是论文差异的原因；保持3 epochs时，这不是把batch大小与更新次数分别隔离的实验。
 
@@ -50,7 +50,7 @@ Full/K8不是同参数预算：Full的LoRA参数量为K8的3.5倍。本次没有
 
 新增 [batch256协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json)、[独立运行profile](configs/m7_batch256_autodl.json) 和 [启动器](scripts/m7_batch256.sh)；**首轮冻结JSON、原profile和旧结果不修改**。新执行层按配置计算117步及39/78/117 checkpoint，拒绝跨batch恢复；CPU准备阶段复制首轮输入原字节，并通过 `reuse-calibration` 绑定旧N250/选层来源，不重新分词、抽样或执行GPU校准。缺少来源或身份不一致即停止，不生成替代来源。
 
-以下是部署到授权服务器后使用的命令，**本次均未执行**：
+下列是独立启动器用法；本轮已由部署入口调用prepare，**不要再次prepare**，start尚未执行：
 
 ```bash
 bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
@@ -58,7 +58,7 @@ bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
 # bash scripts/m7_batch256.sh start    # 须另获GPU启动授权：三方法训练、评估、汇总。
 ```
 
-新work预设为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`，当前未创建。新汇总另写batch64/batch256宏平均与逐任务差值、Adaptive相对方法差距；不覆盖首轮comparison。来源固定身份、分阶段CLI、输出与恢复限制见 [batch256实施说明](M7_PROTOCOL.md#6-batch256对照本地已实现未部署未启动)。**实验执行实现尚未运行验证**；本地源码已提交并完成离线打包，未push，付费GPU、完整训练和评估仍须明确启动授权，不自动执行。
+新work已创建于 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`，prepared及复用calibration已保存；训练与comparison目录尚未创建。新汇总将另写batch64/batch256宏平均与逐任务差值、Adaptive相对方法差距，不覆盖首轮comparison。来源固定身份、分阶段CLI、输出与恢复限制见 [batch256实施说明](M7_PROTOCOL.md#6-batch256对照已部署及cpu准备gpu未启动)。**CPU执行路径已完成，GPU训练/评估未运行**；未push，付费GPU仍须明确启动授权，不自动执行。
 
 ## 本地交付优先，服务器只跑正式流程
 
@@ -66,7 +66,7 @@ bash scripts/m7_batch256.sh          # 仅显示命令，不启动GPU。
 
 新增 [本地离线打包工具](scripts/build_m7_batch256_bundle.py) 和 [服务器一次性入口](scripts/deploy_m7_batch256.sh)。设计流程为：本地干净固定提交制作小型Git bundle → 授权后传入服务器 → `run --execute` 一次完成新目录部署、CPU输入/校准复用、三方法正式训练/评估及汇总。不访问GitHub、不重装环境、不重新下载/分词/抽样、不新跑N250，也不追加单测、N1、pilot或诊断。
 
-**本地离线交付已完成**：Bash/Git已恢复，源码固定为 `f3fc5d2297ecb17335d158a09078a42f10205158`；实际生成 [.cache/m7-batch256-release-20261122-01/](.cache/m7-batch256-release-20261122-01/) 下714,858 bytes的完整Git bundle，四项SHA256和 `git bundle verify` 均通过。首次格式检查与打包失败及后续修复保存在 [交付记录](reports/m7_batch256_local_delivery_20261122.md)，不改写为首次成功。包内容、未来启动命令与日志位置见 [本地优先交付说明](M7_PROTOCOL.md#67-本地先交付服务器只执行必要流程2026-11-22)。本地交付已可用于后续传输，不要求服务器为本地问题开机；当前已在新机完成迁移资源只读核对，用户明确批准传输与CPU准备后仍被工具自动权限层拦截，未传输、未部署、未启动GPU。实验测试NOT RUN，正式输入身份/有限值/冻结权重等必要保护保留。
+**本地离线交付已完成**：Bash/Git已恢复，源码固定为 `f3fc5d2297ecb17335d158a09078a42f10205158`；实际生成 [.cache/m7-batch256-release-20261122-01/](.cache/m7-batch256-release-20261122-01/) 下714,858 bytes的完整Git bundle，四项SHA256和 `git bundle verify` 均通过。首次格式检查与打包失败及后续修复保存在 [交付记录](reports/m7_batch256_local_delivery_20261122.md)，不改写为首次成功。包内容、未来启动命令与日志位置见 [本地优先交付说明](M7_PROTOCOL.md#67-本地先交付服务器只执行必要流程2026-11-22)。交付包现已由用户手动上传，助手随后完成固定SHA部署及CPU输入/真实校准复用；此前工具自动权限拒绝不改写为成功。GPU未启动，实验测试NOT RUN；正式输入身份/有限值/冻结权重等必要保护保留。已prepare后的后续入口应为 `start --execute`，不要再次prepare或run重建目录。
 
 ## 首轮入口与历史命令
 

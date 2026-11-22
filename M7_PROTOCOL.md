@@ -1,6 +1,6 @@
 # M7 正式实验运行协议
 
-面向实验执行者。状态更新：**2026-11-22**。首轮 **batch64 正式实验已于2026-11-16完成**；**batch256对照的本地配置和执行支持已实现，但未运行测试、未部署或启动，没有新实验结果**。M8完整复现报告尚未完成。
+面向实验执行者。状态更新：**2026-11-22**。首轮 **batch64 正式实验已于2026-11-16完成**；**batch256现已完成用户上传、固定源码部署及正式CPU prepare/reuse-calibration，GPU未启动，无新训练结果，实验测试NOT RUN**。实际身份、19项来源绑定、真实层集合与日志见[部署准备完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。M8完整复现报告尚未完成。
 
 **2026-11-16用户“不再追加测试”的决定继续生效。** 不新增或补跑单测、N1门禁、pilot、独立复算、GPU恢复对照或额外数值诊断，也不把这些历史流程作为新实验启动前提。正式计算中的输入身份、有限值、冻结权重、LoRA白名单和hook异常清理保护继续保留。
 
@@ -39,11 +39,11 @@
 
 backend单独记录在运行配置与checkpoint身份中；本次不修改 [首轮冻结配置](configs/qwen2_5_1_5b_commonsense_r16.json) 或其历史哈希链。正式运行遇到NaN/Inf或OOM立即失败，不清洗概率、不静默减少batch或替换精度、不自动重试。
 
-Adaptive必须基于真实N250校准，不能因取消测试而伪造或省去算法依据。第6节的CPU来源复用支持绑定首轮已完成的真实校准，不使用默认层替代校准；该新代码尚未实际运行。
+Adaptive必须基于真实N250校准，不能因取消测试而伪造或省去算法依据。第6节的CPU来源复用已成功绑定首轮已完成的真实校准，不使用默认层替代校准；本次前向0，不把复用记成新N250。
 
 ## 2. 已有环境、数据与产物位置
 
-以下是首轮已经使用的资源记录。2026-11-22用户克隆到新机并自行拷贝资源后，已通过 `connect.cqa1.seetacloud.com:48898` 只读核对：既定路径恢复、固定模型完整SHA256及四个输入字节匹配、环境元数据与首轮校准/三方法完成标记一致。新机报告 `NVIDIA vGPU-48GB`、可见24564 MiB，不能当作原RTX4090；其余核对范围与局限见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。这不是整盘或算法验收；源码上传被工具自动权限层拦截，CPU prepare尚未执行。关机不等于销毁，也不构成数据永久保存保证。
+以下是首轮已经使用的资源记录。2026-11-22用户克隆到新机并自行拷贝资源后，已通过 `connect.cqa1.seetacloud.com:48898` 只读核对：既定路径恢复、固定模型完整SHA256及四个输入字节匹配、环境元数据与首轮校准/三方法完成标记一致。新机报告 `NVIDIA vGPU-48GB`、可见24564 MiB，不能当作原RTX4090；其余核对范围与局限见[迁移后准备记录](reports/m7_migrated_resources_ready_20261122.md)。这不是整盘或算法验收；随后用户手动上传交付包，固定SHA部署和正式CPU prepare/reuse已成功，详见[完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。此前工具传输拒绝保留为历史。关机不等于销毁，也不构成数据永久保存保证。
 
 - 主机：SSH别名 `autodl`，单RTX4090 24GB。
 - Python、原始数据、snapshot和work的绝对路径以 [首轮运行配置](configs/m7_formal_autodl.json) 为准。
@@ -154,9 +154,9 @@ comparison/      summary.json、comparison.csv
 
 **测试状态保持NOT RUN（用户要求）**：正式入口新增后未补跑单测、N1、pilot、独立评分复算或1.5B CUDA中断续训对照；历史CPU测试和旧CUDA失败仍按原范围解释。首轮训练、保存checkpoint并在评估中恢复，不等于已经做过连续/中断续训对照。
 
-当前已完成batch256本地离线交付和新机迁移资源只读核对；未运行实验测试，未启动GPU。源码上传被工具自动权限层拦截，部署及CPU prepare/reuse尚未执行。完整M8报告、作者精确数据/模板/模型版本与batch口径等问题仍未完成。
+当前已完成batch256固定源码部署和正式CPU prepare/reuse-calibration；未运行实验测试，未启动GPU。此前工具上传拒绝仍保留为历史，用户手动上传后部署命令已成功。完整M8报告、作者精确数据/模板/模型版本与batch口径等问题仍未完成。
 
-## 6. batch256对照（本地已实现，未部署、未启动）
+## 6. batch256对照（已部署及CPU准备，GPU未启动）
 
 ### 6.1 问题、依据与解释边界
 
@@ -196,9 +196,9 @@ comparison/      summary.json、comparison.csv
 
 ### 6.3 本地实现与旧产物复用
 
-**以下是已写入、尚未运行验证的执行支持，不是新实验完成记录。** 首轮冻结JSON、运行profile和产物不修改；没有连接服务器或创建远端目录。
+**以下执行支持中，固定源码部署及CPU准备/复用已实际完成，GPU训练、评估和汇总未运行。** 首轮冻结JSON、运行profile和产物不修改；所有新产物在独立部署根内，证据见[完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。
 
-1. **独立配置与profile**：[协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json) 使用 `m7-commonsense-r16-single-gpu-batch256-v1`，累积32；[运行profile](configs/m7_batch256_autodl.json) 设置checkpoint_every39，新work为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`。该远端路径尚未创建；本地已固定源码 `f3fc5d2297ecb17335d158a09078a42f10205158` 并完成离线包，见第6.7节。
+1. **独立配置与profile**：[协议配置](configs/qwen2_5_1_5b_commonsense_r16_batch256.json) 使用 `m7-commonsense-r16-single-gpu-batch256-v1`，累积32；[运行profile](configs/m7_batch256_autodl.json) 设置checkpoint_every39，新work为 `/root/autodl-tmp/adaptive-lora-m7-batch256-20261122-01/work`。该远端work已保存prepared与复用calibration；repo固定为 `f3fc5d2297ecb17335d158a09078a42f10205158` 且clean，见第6.7节。
 2. **精确协议与动态计划**：[m7_protocol.py](src/adaptive_lora/m7_protocol.py) 将两个profile分别绑定累积8/32，其余固定值继续检查，不接受任意batch。`training_plan` 统一推导完整组数、使用/丢弃样本和最终游标；[执行层](src/adaptive_lora/m7_experiment.py) 的prepare、train、evaluate、summarize共享计划，不再用468作为所有实验的终点。训练引擎的loss、AMP、组内平均、none/drop和checkpoint数学不修改。
 3. **只读来源与原字节输入**：[m7_reuse.py](src/adaptive_lora/m7_reuse.py) 要求首轮prepared、真实校准、三方法训练identity/result、metrics和comparison完整一致。新prepared逐字节复制四个输入/参考文件，不重新分词或抽样；新manifest绑定新身份并保存 `source_reuse`。后续阶段再次核对来源快照，训练时核对实际监督张量与顺序hash。
 4. **真实校准复用**：`reuse-calibration` 只复制原概率轨迹、校准结果和旧selection原字节（另存 `source-selection.json`），建立绑定新prepared的selection。旧文件哈希保留，不拿新身份伪装旧文件；完成标记为 `FORMAL_CALIBRATION_REUSED`，本次前向数0，来源前向数14,500。Random8和Adaptive8采用首轮训练identity中的实际层集合，并与旧seed/真实Top8核对，不为新实验重新抽层。新profile拒绝 `calibrate`，不能无意重跑GPU校准。
@@ -214,22 +214,22 @@ comparison/      summary.json、comparison.csv
 | 首轮运行profile文件SHA256 | `19dd4359f688b8d6de7db4a59cf90de2a3b022ac7feb7604d69b1c926a4e211d` |
 | 首轮implementation SHA256 | `9db2dab998184ee704c6a924d8f3b324fe23c73a3bc618e17ffa3e3aec6568b6` |
 
-这些值来自已有首轮记录；迁移后已远端核对旧配置/profile的完整SHA256与prepared来源commit等有限绑定，未完成新m7_reuse的全部来源/实现/层集合检查。来源文件现已在第2节旧work恢复；新prepare尚未执行，也不是完整checkpoint/结果备份。上述只读一致性检查不是新增单测、N1、pilot或独立数值诊断门禁。
+这些值来自首轮记录；本轮正式prepare/reuse已执行新m7_reuse的来源一致性检查并绑定19项文件，完整来源快照保存在新manifest，实际层集合从来源绑定进入新selection。本轮未独立重算校准或评分，也未做全部旧checkpoint备份；训练时仍须核对实际监督张量和基础权重。来源读取保护不是新增单测、N1、pilot或独立数值诊断。
 
-### 6.4 新入口与分阶段命令（本次均NOT RUN）
+### 6.4 新入口与分阶段命令（CPU已完成，GPU未启动）
 
-从未来已授权的新部署repo根目录执行，沿用已有解释器，不下载或安装：
+在已部署repo根目录使用以下接口，沿用既有解释器，不下载或安装。CPU prepare已完成，不应重复调用：
 
 ```bash
 bash scripts/m7_batch256.sh          # 默认只显示用法，不启动GPU。
-# 以下是未来执行用法，本次没有运行：
+# 接口示例：CPU prepare已由部署入口完成，不重复执行；GPU start尚未执行。
 # bash scripts/m7_batch256.sh prepare  # CPU prepare + reuse-calibration，零模型前向。
 # bash scripts/m7_batch256.sh start    # 另获GPU授权后：三方法新训练/评估 + 汇总。
 ```
 
 新start不再calibrate，也不自动prepare。必须已有新prepared和复用selection；随后依次full、random_k、adaptive_k各训练117步、评估7,500条，最后summarize。任一步失败即停；已有目录不会跳过，也不会用旧 `m7_formal.sh start` 替代。
 
-逐阶段CLI如下（均未执行；GPU命令只作语法示例，不构成授权）：
+下列是分阶段CLI用法；CPU prepare/reuse已由部署入口实际调用，不重复执行。GPU命令仅作示例，不构成启动授权：
 
 ```bash
 PY=/root/autodl-tmp/adaptive-lora-m7-20261115-02/venv/bin/python
@@ -268,18 +268,18 @@ micro-batch仍为8，前向/反向总样本量不变，optimizer步数减少不�
 - [x] 更新首轮完成状态并登记batch256方案。
 - [x] 本地实现独立配置/profile、117步执行、39步checkpoint、来源复用及差值汇总支持。
 - [x] 本地源码固定提交并完成离线交付及文件完整性检查，见第6.7节；这不是实验测试。
-- [ ] 在明确授权后部署新固定SHA至新目录，保留旧资源与结果。
-- [ ] 在授权服务器实际执行CPU prepare/reuse-calibration，记录来源一致性或阻塞。
+- [x] 用户手动上传后在新目录部署固定SHA，repo clean；旧资源与结果保留。
+- [x] 新机正式CPU prepare/reuse-calibration成功，绑定19项来源，本次模型前向0，prepared.ok已保存。
 - [ ] 用户明确启动并承担成本后，执行三方法新训练与全量评估。
 - [ ] 保存新汇总及batch64/batch256对照，按实际结果报告，不预设改善。
 
-**当前停止在本地离线交付及新机迁移资源只读核对完成。实验测试NOT RUN（用户要求），已本地commit并生成完整包，未push、未部署、未使用GPU、无新分数。** 用户已明确批准源码传输与CPU准备，但工具自动权限层三次拒绝完整Git历史上传，命令均未执行；不绕过限制，不将只读核对当作正式prepare完成。本次不把测试、N1、pilot或额外数值诊断重新设为启动前提，也不把CPU准备授权当作付费计算授权。后续须先解决工具传输权限，再执行部署/prepare；正式GPU启动另按用户明确指令推进。
+**当前停止在固定源码部署及正式CPU prepare/reuse成功，已具备启动入口。实验测试NOT RUN（用户要求），未push、未启动GPU、无新训练分数。** 此前工具三次拒绝完整Git历史上传后，用户手动上传文件，助手未绕过限制。实际prepare绑定19项来源、原字节复制四个输入、复用真实校准及实际层集合，本次前向0；日志及身份见[完成记录](reports/m7_batch256_deployed_prepared_20261122.md)。不把CPU准备成功当作付费计算授权。正式GPU启动另按用户明确指令推进，不补测试或重新校准。
 
 ### 6.7 本地先交付，服务器只执行必要流程（2026-11-22）
 
 用户要求先完成本地工作，再自行启动服务器，以缩短付费开机时间。**本地源码与离线交付已于2026-11-22完成**：Bash/Git恢复执行后，清理首次格式检查发现的3处Markdown行尾空格；首次打包又因Git无路径根tree的路径索引失败，在打包器补充边界处理并提交后成功。此前 `expor: command not found` 不再复现，但旧包装层错误根因未确认，也未修改shell配置。详见[本地交付记录](reports/m7_batch256_local_delivery_20261122.md)，不将历史失败改写为首次成功，不为本地交付启动GPU服务器。
 
-已增加两项交付支持；本地打包已实际执行，服务器入口尚未运行：
+两项交付支持均已用于实际本地打包/远端CPU准备，GPU入口尚未运行：
 
 - [build_m7_batch256_bundle.py](scripts/build_m7_batch256_bundle.py)：只用本地标准库与Git，从干净HEAD制作完整离线bundle，输出完整commit、必要源码文件hash、交付文件hash和SHA256SUMS；不commit/push、不联网、不安装、不运行测试或模型。拒绝dirty来源、旧配置pin变化、明显私有资源历史路径和超过64MiB的包。路径筛查不是完整秘密扫描，调用者仍须审查可信源码及历史，不能把私有数据或凭据打包。
 - [deploy_m7_batch256.sh](scripts/deploy_m7_batch256.sh)：随离线包复制的服务器入口，默认只说明。只核对交付文件完整性、在新目录导入本地Git对象并检出固定SHA，沿用原解释器/数据/权重；不访问GitHub、不pull、不pip install、不补环境验收。`prepare`只CPU准备；`run --execute`串联新部署、输入/校准复用及全部正式训练/评估/汇总；已有prepare后可用 `start --execute`，不重复部署或准备。
@@ -302,12 +302,12 @@ micro-batch仍为8，前向/反向总样本量不变，optimizer步数减少不�
 
 后续文档记录提交不改变包内源码SHA，远端应使用 `source_commit.txt`，不能换用浮动HEAD。交付状态不是实验测试通过或GPU授权；失败仍须保留并如实记录，不把部分包上传或部署。
 
-服务器未来只需安全传入这个小型交付目录，再执行一次明确授权的正式入口。以下路径是假设的新上传目录，当前没有创建或传输；启动示意不构成本次授权：
+服务器已使用用户手动上传的完整交付目录完成部署与CPU准备；下面是**尚未执行的GPU启动形式**，不构成本轮GPU授权。部署目录已存在，不能再使用run或prepare：
 
 ```bash
-# 仅在用户启动服务器、授权传输和正式计算后执行；上传目录和launch日志必须是新路径。
+# 仅在用户明确授权正式GPU计算后执行；launch日志必须是新路径。
 # nohup保证SSH断开后进程可继续；脚本本身不自动后台化或调度任务。
-# nohup bash /root/autodl-tmp/m7-batch256-upload-20261122-01/deploy_m7_batch256.sh run --execute \
+# nohup bash /root/autodl-tmp/m7-batch256-upload-20261122-01/deploy_m7_batch256.sh start --execute \
 #   > /root/autodl-tmp/m7-batch256-upload-20261122-01/launch-01.log 2>&1 < /dev/null &
 ```
 
@@ -317,4 +317,4 @@ micro-batch仍为8，前向/反向总样本量不变，optimizer步数减少不�
 
 必须等服务器可用后才能核对旧产物是否仍存在、环境是否与来源记录一致；这是正式输入读取的必要保护，不是新增测试。总体耗时以实际训练/全量评估为主，不能根据更新步数少四倍就承诺总开机时间缩至四分之一。最终是否关闭服务器仍由用户决定，不自动关机。
 
-本地交付已完成，无需再为本地源码或打包启动GPU服务器。**当前已有离线包且新机迁移资源已只读核对，但源码上传被工具权限层拦截，没有传输、部署或新实验结果**。下一步须先允许该工具传输命令，再执行已获用户批准的部署/CPU准备；正式GPU启动仍须明确授权。打包与文件完整性操作不属于实验测试，不取消测试NOT RUN或远端授权边界。
+本地交付、用户上传、固定SHA部署与CPU prepare/reuse均已完成。**当前GPU尚未启动，没有新训练结果**；新机已有prepared.ok且无start.requested，新训练目录均不存在。下一步仅等待正式GPU训练及全量评估的明确启动授权，随后使用start，不再次prepare/run、不重新校准、不补测试。文件完整性与CPU准备成功不取消实验测试NOT RUN或费用审批边界。
